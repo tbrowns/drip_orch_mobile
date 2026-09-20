@@ -3,7 +3,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 
 const API_URL = process.env.EXPO_PUBLIC_BACKEND_URL || "http://localhost:8000";
 
-const api = axios.create({
+export const api = axios.create({
   baseURL: API_URL,
   timeout: 10000,
 });

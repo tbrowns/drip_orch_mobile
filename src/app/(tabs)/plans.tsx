@@ -1,100 +1,334 @@
-import React from "react";
-import { Text, TextInput, View } from "react-native";
+import { currency, type BrandTheme } from "@/constants/brand";
+import { useBrandTheme } from "@/hooks/use-brand-theme";
+import { Quote, fetchQuotes } from "@/services/market";
+import { useAuthStore } from "@/store/authStore";
+import { Button, Column, Host, Row, ScrollView, Text } from "@expo/ui";
+import { router } from "expo-router";
+import { CalendarClock, PiggyBank } from "lucide-react-native";
+import { useEffect, useState, useMemo } from "react";
+import { Alert, TextInput } from "react-native";
 
-import { SafeAreaView } from "react-native-safe-area-context";
+type Frequency = "Weekly" | "Monthly" | "Quarterly";
+type PaymentMethod = "M-Pesa" | "Bank";
 
-import { Dropdown } from "react-native-element-dropdown";
+const frequencies: Frequency[] = ["Monthly", "Weekly", "Quarterly"];
+const paymentMethods: PaymentMethod[] = ["M-Pesa", "Bank"];
 
-type Stock = {
-  ticker: string;
-  name: string;
-};
+export default function PlansScreen() {
+  const { colors } = useBrandTheme();
+  const user = useAuthStore((state) => state.user);
+  const [stocks, setStocks] = useState<Quote[]>([]);
+  const [selectedTicker, setSelectedTicker] = useState("");
+  const [amount, setAmount] = useState("5000");
+  const [frequency, setFrequency] = useState<Frequency>("Monthly");
+  const [day, setDay] = useState("5");
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("M-Pesa");
 
-export default function plans() {
-  const [search, setSearch] = React.useState("");
-  const [stocks, setStocks] = React.useState<Stock[]>([]);
+  useEffect(() => {
+    let isMounted = true;
+
+    fetchQuotes()
+      .then((quotes) => {
+        if (isMounted) {
+          setStocks(quotes);
+          setSelectedTicker((current) => current || quotes[0]?.ticker || "");
+        }
+      })
+      .catch((err) => console.error("Plans quotes error", err));
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  const selectedStock = useMemo(
+    () => stocks.find((stock) => stock.ticker === selectedTicker),
+    [stocks, selectedTicker],
+  );
+  const sharesEstimate =
+    selectedStock && Number(amount) > 0 && selectedStock.price > 0
+      ? Number(amount) / selectedStock.price
+      : 0;
+
+  function handleCreatePlan() {
+    if (!selectedStock || !amount) {
+      Alert.alert("Plan incomplete", "Choose a stock and amount first.");
+      return;
+    }
+
+    if (!user) {
+      Alert.alert(
+        "Save this plan",
+        "Login to save recurring plans and connect a payment method.",
+        [
+          { text: "Keep editing", style: "cancel" },
+          { text: "Login", onPress: () => router.push("/login") },
+        ],
+      );
+      return;
+    }
+
+    Alert.alert(
+      "Plan ready",
+      `${frequency} ${paymentMethod} order for ${selectedStock.ticker} has been prepared.`,
+    );
+  }
+
   return (
-    <SafeAreaView className="flex-1 p-4">
-      <Text>Create a monthly plan</Text>
-      <View>
-        <View className="p-4">
-          <Text className="text-lg font-bold mb-2">
-            Select a stock to invest in:
-          </Text>
-          <Dropdown
-            data={stocks}
-            labelField="name"
-            valueField="ticker"
-            placeholder="Select stock"
-            search
-            searchPlaceholder="Search..."
-            value={search}
-            onChange={(item) => {
-              setSearch(item.ticker);
-            }}
+    <Host style={{ flex: 1, backgroundColor: colors.cloud }}>
+      <ScrollView style={{ backgroundColor: colors.cloud }}>
+        <Column spacing={18} style={{ padding: 18, paddingBottom: 36 }}>
+          <Column
+            spacing={9}
             style={{
-              height: 50,
-              borderWidth: 1,
-              borderRadius: 12,
-              paddingHorizontal: 12,
+              padding: 22,
+              borderRadius: 26,
+              backgroundColor: colors.forest,
             }}
-          />
-        </View>
-        <View className="p-4">
-          <Text className="text-lg font-bold mb-2">
-            Select amount to invest:
-          </Text>
-          <TextInput
-            placeholder="Enter amount in USD"
-            keyboardType="numeric"
-            className="border p-2 rounded-md"
-          />
-        </View>
-
-        <View className="p-4">
-          <View>
-            <Text className="text-lg font-bold mb-2">Select frequency:</Text>
-            <Dropdown
-              data={[
-                { label: "Daily", value: "daily" },
-                { label: "Weekly", value: "weekly" },
-                { label: "Monthly", value: "monthly" },
-              ]}
-              labelField="label"
-              valueField="value"
-              placeholder="Select frequency"
+          >
+            <Column
+              alignment="center"
               style={{
-                height: 50,
-                borderWidth: 1,
-                borderRadius: 12,
-                paddingHorizontal: 12,
+                width: 54,
+                height: 54,
+                borderRadius: 18,
+                backgroundColor: colors.heroIcon,
               }}
-              value={search}
-              onChange={(item) => {
-                setSearch(item.value);
+            >
+              <PiggyBank color={colors.gold} size={30} />
+            </Column>
+            <Text
+              textStyle={{
+                color: colors.heroSubtle,
+                fontWeight: "900",
+                fontSize: 12,
               }}
-            />
-          </View>
-          <View>
-            <Text className="text-lg font-bold mb-2">
-              Select date to invest:
+            >
+              Recurring investing
             </Text>
-            <TextInput
-              placeholder="Enter date (e.g. 2024-07-01)"
-              className="border p-2 rounded-md"
+            <Text
+              textStyle={{
+                color: colors.cream,
+                fontWeight: "900",
+                fontSize: 34,
+              }}
+            >
+              Build a stock plan
+            </Text>
+            <Text
+              textStyle={{
+                color: colors.heroMuted,
+                fontWeight: "600",
+                lineHeight: 21,
+              }}
+            >
+              Pick an NSE stock, set a Kenyan shilling amount, then choose how
+              the money should be collected.
+            </Text>
+          </Column>
+
+          <Column
+            spacing={14}
+            style={{
+              padding: 18,
+              borderRadius: 20,
+              backgroundColor: colors.card,
+              borderWidth: 1,
+              borderColor: colors.line,
+            }}
+          >
+            <Text
+              textStyle={{ color: colors.ink, fontWeight: "900", fontSize: 18 }}
+            >
+              Choose stock
+            </Text>
+            <ScrollView direction="horizontal" showsIndicators={false}>
+              <Row spacing={8}>
+                {stocks.map((stock) => {
+                  const active = selectedTicker === stock.ticker;
+                  return (
+                    <Button
+                      key={stock.ticker}
+                      variant="filled"
+                      label={stock.ticker}
+                      onPress={() => setSelectedTicker(stock.ticker)}
+                      style={{
+                        backgroundColor: active ? colors.green : colors.field,
+                        borderRadius: 12,
+                        paddingHorizontal: 12,
+                        paddingVertical: 8,
+                      }}
+                    />
+                  );
+                })}
+              </Row>
+            </ScrollView>
+            {stocks.length === 0 ? (
+              <Text textStyle={{ color: colors.slate, fontWeight: "700" }}>
+                Stocks will appear when market data loads.
+              </Text>
+            ) : null}
+          </Column>
+
+          <Column
+            spacing={14}
+            style={{
+              padding: 18,
+              borderRadius: 20,
+              backgroundColor: colors.card,
+              borderWidth: 1,
+              borderColor: colors.line,
+            }}
+          >
+            <Text
+              textStyle={{ color: colors.ink, fontWeight: "900", fontSize: 18 }}
+            >
+              Contribution
+            </Text>
+            <Column spacing={6}>
+              <Text textStyle={{ color: colors.ink, fontWeight: "900" }}>
+                Amount in KES
+              </Text>
+              <TextInput
+                value={amount}
+                onChangeText={setAmount}
+                keyboardType="numeric"
+                style={{
+                  borderWidth: 1,
+                  borderColor: colors.line,
+                  borderRadius: 12,
+                  padding: 12,
+                  color: colors.ink,
+                  fontSize: 16,
+                }}
+                placeholder="5000"
+                placeholderTextColor={colors.slate}
+              />
+            </Column>
+            <Text textStyle={{ color: colors.slate, fontWeight: "700" }}>
+              {`Estimated ${sharesEstimate.toFixed(4)} shares per contribution.`}
+            </Text>
+          </Column>
+
+          <Column
+            spacing={14}
+            style={{
+              padding: 18,
+              borderRadius: 20,
+              backgroundColor: colors.card,
+              borderWidth: 1,
+              borderColor: colors.line,
+            }}
+          >
+            <Text
+              textStyle={{ color: colors.ink, fontWeight: "900", fontSize: 18 }}
+            >
+              Schedule
+            </Text>
+            <Row spacing={8}>
+              {frequencies.map((item) => (
+                <Button
+                  key={item}
+                  variant="filled"
+                  label={item}
+                  onPress={() => setFrequency(item)}
+                  style={{
+                    backgroundColor:
+                      frequency === item ? colors.green : colors.field,
+                    borderRadius: 12,
+                  }}
+                />
+              ))}
+            </Row>
+            <Column spacing={6}>
+              <Text textStyle={{ color: colors.ink, fontWeight: "900" }}>
+                Collection day
+              </Text>
+              <TextInput
+                value={day}
+                onChangeText={setDay}
+                keyboardType="numeric"
+                style={{
+                  borderWidth: 1,
+                  borderColor: colors.line,
+                  borderRadius: 12,
+                  padding: 12,
+                  color: colors.ink,
+                  fontSize: 16,
+                }}
+                placeholder="5"
+                placeholderTextColor={colors.slate}
+              />
+            </Column>
+          </Column>
+
+          <Column
+            spacing={14}
+            style={{
+              padding: 18,
+              borderRadius: 20,
+              backgroundColor: colors.card,
+              borderWidth: 1,
+              borderColor: colors.line,
+            }}
+          >
+            <Text
+              textStyle={{ color: colors.ink, fontWeight: "900", fontSize: 18 }}
+            >
+              Payment source
+            </Text>
+            <Column spacing={8}>
+              {paymentMethods.map((method) => (
+                <Button
+                  key={method}
+                  variant="filled"
+                  label={method}
+                  onPress={() => setPaymentMethod(method)}
+                  style={{
+                    backgroundColor:
+                      paymentMethod === method ? colors.green : colors.field,
+                    borderRadius: 12,
+                  }}
+                />
+              ))}
+            </Column>
+          </Column>
+
+          <Column
+            spacing={12}
+            style={{
+              padding: 18,
+              borderRadius: 20,
+              backgroundColor: colors.mint,
+            }}
+          >
+            <Row alignment="center" spacing={12}>
+              <CalendarClock color={colors.gold} size={22} />
+              <Text
+                textStyle={{
+                  color: colors.ink,
+                  fontWeight: "900",
+                  fontSize: 18,
+                }}
+              >
+                Plan summary
+              </Text>
+            </Row>
+            <Text textStyle={{ color: colors.heroMuted, fontWeight: "600" }}>
+              {`${frequency} ${paymentMethod} contribution of ${currency.format(Number(amount) || 0)} into ${selectedStock?.ticker ?? "a selected stock"} around day ${day || "1"}.`}
+            </Text>
+            <Button
+              variant="filled"
+              label={user ? "Create plan" : "Login to save plan"}
+              onPress={handleCreatePlan}
+              style={{
+                backgroundColor: colors.green,
+                borderRadius: 16,
+              }}
             />
-          </View>
-        </View>
-        <View className="p-4"></View>
-        <Text className="text-lg font-bold mb-2">Review your plan:</Text>
-        <Text>Invest $100 in AAPL on the 1st of every month</Text>
-      </View>
-      <View className="p-4">
-        <Text className="text-lg font-bold mb-2">Confirm and create plan:</Text>
-        <View className="bg-blue-500 p-3 rounded-md">
-          <Text className="text-white text-center font-bold">Create Plan</Text>
-        </View>
-      </View>
-    </SafeAreaView>
+          </Column>
+        </Column>
+      </ScrollView>
+    </Host>
   );
 }

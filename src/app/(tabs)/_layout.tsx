@@ -1,40 +1,68 @@
-import MaterialIcons from "@expo/vector-icons/MaterialIcons";
+import { useBrandTheme } from "@/hooks/use-brand-theme";
+import {
+  BarChart3,
+  Calculator,
+  Home,
+  ListChecks,
+  WalletCards,
+} from "lucide-react-native";
 import { Tabs } from "expo-router";
 
 export default function TabLayout() {
+  const { colors } = useBrandTheme();
+
   return (
-    <Tabs>
+    <Tabs
+      screenOptions={{
+        headerShown: false,
+        tabBarActiveTintColor: colors.green,
+        tabBarInactiveTintColor: colors.slate,
+        tabBarStyle: {
+          backgroundColor: colors.tab,
+          borderTopColor: colors.line,
+          height: 72,
+          paddingBottom: 12,
+          paddingTop: 8,
+        },
+        tabBarLabelStyle: {
+          fontSize: 12,
+          fontWeight: "700",
+        },
+      }}
+    >
       <Tabs.Screen
         name="index"
         options={{
           title: "Home",
-          tabBarIcon: () => <MaterialIcons name="home" size={24} />,
+          tabBarIcon: ({ color }) => <Home color={color} size={22} />,
         }}
       />
       <Tabs.Screen
         name="markets"
         options={{
           title: "Markets",
-          headerShown: false,
-          tabBarIcon: () => <MaterialIcons name="trending-up" size={24} />,
+          tabBarIcon: ({ color }) => <BarChart3 color={color} size={22} />,
         }}
       />
       <Tabs.Screen
         name="plans"
         options={{
           title: "Plans",
-          headerShown: false,
-          tabBarIcon: () => <MaterialIcons name="list" size={24} />,
+          tabBarIcon: ({ color }) => <ListChecks color={color} size={22} />,
+        }}
+      />
+      <Tabs.Screen
+        name="simulate"
+        options={{
+          title: "Simulate",
+          tabBarIcon: ({ color }) => <Calculator color={color} size={22} />,
         }}
       />
       <Tabs.Screen
         name="portfolio"
         options={{
           title: "Portfolio",
-          headerShown: false,
-          tabBarIcon: () => (
-            <MaterialIcons name="account-balance-wallet" size={24} />
-          ),
+          tabBarIcon: ({ color }) => <WalletCards color={color} size={22} />,
         }}
       />
     </Tabs>

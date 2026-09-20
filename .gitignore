@@ -41,3 +41,11 @@ example
 # generated native folders
 /ios
 /android
+
+# Expo AI skills tooling, fetched on demand - not app source
+.agents/
+.github/hooks/
+skills-lock.json
+
+# local bundle verification
+.export-check/
