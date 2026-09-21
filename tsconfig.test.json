@@ -1,0 +1,19 @@
+{
+  // The app is type-checked for React Native (tsconfig.json), which resolves
+  // modules with the "react-native" condition and knows nothing about node:
+  // builtins. The DRIP model is plain TypeScript and its tests run under
+  // `node --test`, so they get a Node-shaped config of their own instead of
+  // bending the app's config around them.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "customConditions": [],
+    "lib": ["ESNext"],
+    "types": ["node"],
+    "allowImportingTsExtensions": true,
+    "noEmit": true
+  },
+  "include": ["src/**/*.test.ts"],
+  "exclude": []
+}

@@ -1,11 +1,11 @@
 import axios from "axios";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
-const API_URL = process.env.EXPO_PUBLIC_BACKEND_URL || "http://localhost:8000";
+import { API_BASE_URL, API_TIMEOUT_MS } from "./config";
 
 export const api = axios.create({
-  baseURL: API_URL,
-  timeout: 10000,
+  baseURL: API_BASE_URL,
+  timeout: API_TIMEOUT_MS,
 });
 
 // Add token to requests

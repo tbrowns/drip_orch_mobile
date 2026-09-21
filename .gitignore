@@ -31,6 +31,10 @@ yarn-error.*
 *.pem
 
 # local env files
+# .env is untracked deliberately: see .env.example. Everything in it is an
+# EXPO_PUBLIC_ value that gets inlined into the bundle anyway, but a tracked
+# .env invites the next person to put a real secret in it.
+.env
 .env*.local
 
 # typescript
@@ -49,3 +53,6 @@ skills-lock.json
 
 # local bundle verification
 .export-check/
+
+# local scratch work, not part of the app
+scratch/

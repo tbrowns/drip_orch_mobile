@@ -1,0 +1,24 @@
+name: CI
+
+# The value in this repo is financial arithmetic - withholding tax, brokerage
+# floors, whole-share rounding - so the model is type-checked, linted and tested
+# on every push. The tests need no bundler: the DRIP engine is plain TypeScript
+# and Node strips the types itself.
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test

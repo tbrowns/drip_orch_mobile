@@ -1,4 +1,4 @@
-import { currency, type BrandTheme } from "@/constants/brand";
+import { currency } from "@/constants/brand";
 import { useBrandTheme } from "@/hooks/use-brand-theme";
 import { Quote, fetchQuotes } from "@/services/market";
 import { useAuthStore } from "@/store/authStore";
@@ -56,10 +56,13 @@ export default function PlansScreen() {
       return;
     }
 
+    // This screen is a design preview. The backend has no plans endpoint yet,
+    // so nothing is persisted and the copy says so rather than implying an
+    // order was placed.
     if (!user) {
       Alert.alert(
-        "Save this plan",
-        "Login to save recurring plans and connect a payment method.",
+        "Preview only",
+        "Recurring plans are not built yet. Log in to see the rest of the app in the meantime.",
         [
           { text: "Keep editing", style: "cancel" },
           { text: "Login", onPress: () => router.push("/login") },
@@ -69,8 +72,8 @@ export default function PlansScreen() {
     }
 
     Alert.alert(
-      "Plan ready",
-      `${frequency} ${paymentMethod} order for ${selectedStock.ticker} has been prepared.`,
+      "Preview only - nothing saved",
+      `This is what a ${frequency.toLowerCase()} ${paymentMethod} order of ${currency.format(Number(amount) || 0)} into ${selectedStock.ticker} would look like. Recurring plans need a backend endpoint that does not exist yet.`,
     );
   }
 
@@ -104,7 +107,7 @@ export default function PlansScreen() {
                 fontSize: 12,
               }}
             >
-              Recurring investing
+              Recurring investing · design preview
             </Text>
             <Text
               textStyle={{

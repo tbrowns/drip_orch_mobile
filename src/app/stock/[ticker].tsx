@@ -1,6 +1,10 @@
 import { currency, formatCompact, type BrandTheme } from "@/constants/brand";
 import { useBrandTheme } from "@/hooks/use-brand-theme";
-import { DetailedQuote, fetchDetailedQuote } from "@/services/market";
+import {
+  DetailedQuote,
+  PRICE_SOURCE_LABEL,
+  fetchDetailedQuote,
+} from "@/services/market";
 import { useAuthStore } from "@/store/authStore";
 import { router, useLocalSearchParams } from "expo-router";
 import {
@@ -172,6 +176,12 @@ export default function StockDetailsScreen() {
         </Text>
         <Text style={styles.price} selectable>
           {currency.format(quote.price)}
+        </Text>
+        <Text style={styles.priceSource}>
+          {PRICE_SOURCE_LABEL[quote.priceSource]}
+          {quote.scraped_at
+            ? ` · scraped ${new Date(quote.scraped_at).toLocaleString()}`
+            : ""}
         </Text>
         <Text style={styles.sector}>{quote.sector ?? "Nairobi Securities Exchange"}</Text>
       </View>
@@ -371,6 +381,12 @@ function createStyles(colors: BrandTheme) {
     fontSize: 30,
     fontWeight: "900",
     marginTop: 8,
+  },
+  priceSource: {
+    color: colors.heroMuted,
+    fontSize: 12,
+    fontWeight: "700",
+    marginTop: 2,
   },
   sector: {
     color: colors.heroMuted,

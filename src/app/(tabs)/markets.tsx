@@ -106,6 +106,10 @@ export default function Markets() {
               <View>
                 <Text style={styles.eyebrow}>Nairobi Securities Exchange</Text>
                 <Text style={styles.title}>Markets</Text>
+                <Text style={styles.disclaimer}>
+                  The NSE feed carries no last-traded price, so these are the
+                  day&apos;s opening levels against the previous close.
+                </Text>
               </View>
               <Pressable style={styles.refreshButton} onPress={loadQuotes}>
                 <RefreshCw color={colors.ink} size={20} />
@@ -246,6 +250,14 @@ function createStyles(colors: BrandTheme) {
     fontWeight: "900",
     fontSize: 12,
     textTransform: "uppercase",
+  },
+  disclaimer: {
+    color: colors.slate,
+    fontSize: 12,
+    fontWeight: "600",
+    lineHeight: 16,
+    marginTop: 4,
+    maxWidth: 260,
   },
   title: {
     color: colors.ink,

@@ -342,12 +342,9 @@ export default function SimulateScreen() {
     router.push("/login");
   }
 
+  // No login gate: /drip/simulate is not deployed, so this falls through to the
+  // on-device engine, which needs no token. Signing in only adds the backend path.
   async function handleSimulate() {
-    if (!user) {
-      router.push("/login");
-      return;
-    }
-
     const request = buildRequest();
     if (!request.ok) {
       setError(request.error);
@@ -521,7 +518,7 @@ export default function SimulateScreen() {
         </View>
         <Text style={styles.hint}>
           {ticker
-            ? "Price is prefilled from the latest quote. Explicit values override the server's records; clear a field to let the server use its own data."
+            ? "Price is prefilled from the latest NSE quote. The dividend lookup is not deployed yet, so enter the gross annual dividend per share yourself."
             : "Gross annual dividend per share, before withholding tax."}
         </Text>
         {tickerAnnouncements.length > 0 ? (
@@ -773,9 +770,7 @@ export default function SimulateScreen() {
         {isSubmitting ? (
           <ActivityIndicator color="#FFFFFF" />
         ) : (
-          <Text style={styles.primaryButtonText}>
-            {user ? "Run simulation" : "Login to simulate"}
-          </Text>
+          <Text style={styles.primaryButtonText}>Run simulation</Text>
         )}
       </Pressable>
 
@@ -883,6 +878,12 @@ function SimulationResults({ result }: { result: DripSimulation }) {
             : ""}
           {currency.format(totals.cash_carried_end)} uninvested at the end.
           Ending price {currency.format(totals.ending_price)}.
+        </Text>
+
+        <Text style={styles.sourceNote}>
+          {result.source === "device"
+            ? "Computed on this device. The backend's /drip routes are not deployed yet, so the app runs the same model locally."
+            : "Computed by the Mavuno backend."}
         </Text>
       </View>
 
@@ -1210,6 +1211,14 @@ function createStyles(colors: BrandTheme) {
       fontSize: 13,
       lineHeight: 18,
       fontWeight: "600",
+    },
+    sourceNote: {
+      color: colors.slate,
+      fontSize: 12,
+      lineHeight: 17,
+      fontWeight: "600",
+      fontStyle: "italic",
+      marginTop: 8,
     },
     hintStrong: {
       color: colors.ink,

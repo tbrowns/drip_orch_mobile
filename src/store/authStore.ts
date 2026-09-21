@@ -102,7 +102,7 @@ export const useAuthStore = create<AuthStore>((set) => ({
         try {
           const user = await authService.getCurrentUser();
           set({ user, isHydrated: true });
-        } catch (error) {
+        } catch {
           // Token might be expired
           await AsyncStorage.removeItem("authToken");
           set({ isHydrated: true });
@@ -110,7 +110,7 @@ export const useAuthStore = create<AuthStore>((set) => ({
       } else {
         set({ isHydrated: true });
       }
-    } catch (error) {
+    } catch {
       set({ isHydrated: true });
     }
   },
