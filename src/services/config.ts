@@ -11,8 +11,12 @@ export const API_BASE_URL = (
 ).replace(/\/+$/, "");
 
 /**
- * The deployment scales to zero, so a cold start can take over a minute while
- * the container boots and the NSE scraper warms its cache. Ten seconds - the
- * axios default this replaces - turned every first request into a failure.
+ * The deployment scales to zero, so the first request after idle has to wait
+ * for the container to boot. A cold start was measured at 89 seconds, so the
+ * timeout has to clear that with room to spare - the previous 45s value was
+ * justified by that same measurement and still failed every cold request.
+ *
+ * A warm request returns in well under a second, so this only ever matters for
+ * the first call after idle.
  */
-export const API_TIMEOUT_MS = 45_000;
+export const API_TIMEOUT_MS = 120_000;

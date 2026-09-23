@@ -103,38 +103,6 @@ function pickPrice(
   return [0, "none"];
 }
 
-/**
- * The upstream scraper stores UTF-8 that was decoded as cp1252 somewhere up the
- * chain, so company profiles arrive full of "Kenya\u00e2\u20ac\u2122s" where "Kenya's" belongs.
- * Repairing the handful of sequences that actually occur is cheaper and safer
- * than reaching for TextDecoder, which is not guaranteed on every React Native
- * engine. The table is written as escapes so it survives an editor or a linter
- * that would otherwise normalise the control characters away.
- */
-const MOJIBAKE: [string, string][] = [
-  ["\u00e2\u20ac\u2122", "\u2019"], // right single quote
-  ["\u00e2\u20ac\u02dc", "\u2018"], // left single quote
-  ["\u00e2\u20ac\u0153", "\u201c"], // left double quote
-  ["\u00e2\u20ac\u009d", "\u201d"], // right double quote
-  ["\u00e2\u20ac\u009c", "\u201c"], // left double quote, control-char variant
-  ["\u00e2\u20ac\u201d", "\u2014"], // em dash
-  ["\u00e2\u20ac\u201c", "\u2013"], // en dash
-  ["\u00e2\u20ac\u00a6", "\u2026"], // ellipsis
-  ["\u00e2\u20ac\u00a2", "\u2022"], // bullet
-  ["\u00c2\u00a0", " "], // non-breaking space
-];
-
-export function repairMojibake(value: string): string {
-  if (!value.includes("\u00e2") && !value.includes("\u00c2")) {
-    return value;
-  }
-  let out = value;
-  for (const [from, to] of MOJIBAKE) {
-    out = out.split(from).join(to);
-  }
-  return out.split("\u00c2").join("");
-}
-
 function normalizeQuote(raw: RawQuote): Quote {
   const previous = parseNumber(raw.previous);
   const open = parseNumber(raw.open);
@@ -148,7 +116,7 @@ function normalizeQuote(raw: RawQuote): Quote {
 
   return {
     ticker: String(raw.ticker ?? "").trim(),
-    name: repairMojibake(String(raw.name ?? raw.ticker ?? "Unknown stock").trim()),
+    name: String(raw.name ?? raw.ticker ?? "Unknown stock").trim(),
     sector: raw.sector ?? null,
     price,
     priceSource,
@@ -172,7 +140,7 @@ function normalizeDetailedQuote(raw: RawQuote): DetailedQuote {
     shares_issued: parseNumber(raw.shares_issued),
     year_end: raw.year_end ?? null,
     par_value: parseNumber(raw.par_value),
-    profile: raw.profile ? repairMojibake(raw.profile) : null,
+    profile: raw.profile ?? null,
     error: raw.error ?? null,
     scraped_at: raw.scraped_at ?? null,
   };
