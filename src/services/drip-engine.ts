@@ -427,3 +427,81 @@ export function simulateDripLocally(
     source: "device",
   };
 }
+
+export type BreakEvenLots = {
+  payments_per_year: number;
+  net_dps_per_payment: number;
+  floor_trade_threshold_kes: number;
+  min_shares_to_reinvest: number;
+  min_position_kes: number;
+  efficient_shares_threshold: number;
+  efficient_position_kes: number;
+};
+
+/**
+ * Compute two NSE buy-sizing thresholds for a dividend stock:
+ * 1. `min_shares_to_reinvest`: smallest whole-share position whose single net
+ *    dividend payment affords at least 1 new whole share + minimum brokerage.
+ * 2. `efficient_shares_threshold`: smallest whole-share position whose single
+ *    net dividend payment clears the flat KES 100 fee floor so brokerage drops
+ *    to the flat percentage (~2.12%).
+ */
+export function computeBreakEvenLots(
+  price: number,
+  dividendPerShareAnnual: number,
+  paymentsPerYear: PaymentsPerYear | number = 1,
+  assumptions: DripAssumptions = DEFAULT_ASSUMPTIONS,
+): BreakEvenLots | null {
+  if (
+    !Number.isFinite(price) ||
+    price <= 0 ||
+    !Number.isFinite(dividendPerShareAnnual) ||
+    dividendPerShareAnnual <= 0 ||
+    paymentsPerYear < 1
+  ) {
+    return null;
+  }
+
+  const netDpsPerPayment =
+    (dividendPerShareAnnual / paymentsPerYear) *
+    (1 - assumptions.withholding_tax_rate);
+  if (netDpsPerPayment <= 0) {
+    return null;
+  }
+
+  const eps = 1e-9;
+  const oneShareAllIn = price + brokerageFee(price, assumptions);
+  const minShares = Math.max(
+    1,
+    Math.ceil((oneShareAllIn - eps) / netDpsPerPayment),
+  );
+
+  let floorTradeKes = 0;
+  let efficientShares = minShares;
+
+  if (assumptions.brokerage_rate > 0 && assumptions.min_brokerage_kes > 0) {
+    floorTradeKes = assumptions.min_brokerage_kes / assumptions.brokerage_rate;
+    const minEfficientBuyShares = Math.max(
+      1,
+      Math.ceil((floorTradeKes - eps) / price),
+    );
+    const efficientTradeValue = minEfficientBuyShares * price;
+    const cashNeeded =
+      efficientTradeValue + brokerageFee(efficientTradeValue, assumptions);
+    efficientShares = Math.max(
+      minShares,
+      Math.ceil((cashNeeded - eps) / netDpsPerPayment),
+    );
+  }
+
+  return {
+    payments_per_year: Math.round(paymentsPerYear),
+    net_dps_per_payment: Math.round(netDpsPerPayment * 10000) / 10000,
+    floor_trade_threshold_kes: money(floorTradeKes),
+    min_shares_to_reinvest: minShares,
+    min_position_kes: money(minShares * price),
+    efficient_shares_threshold: efficientShares,
+    efficient_position_kes: money(efficientShares * price),
+  };
+}
+

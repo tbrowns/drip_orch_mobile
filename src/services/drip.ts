@@ -23,11 +23,13 @@ export {
   DripEngineError,
   NON_RESIDENT_WHT_RATE,
   brokerageFee,
+  computeBreakEvenLots,
   planPurchase,
   simulateDripLocally,
 } from "./drip-engine";
 
 export type {
+  BreakEvenLots,
   DividendEventUsed,
   DripAssumptions,
   DripInputs,

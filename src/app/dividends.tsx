@@ -1,11 +1,29 @@
+import {
+  HeroCard,
+  ScreenScroll,
+  SectionHeader,
+  SurfaceCard,
+  TickerBadge,
+} from "@/components/ui";
 import { currency, formatCompact, type BrandTheme } from "@/constants/brand";
 import { useBrandTheme } from "@/hooks/use-brand-theme";
-import { Announcement, fetchUpcomingDividends } from "@/services/market";
-import { CalendarDays, ReceiptText } from "lucide-react-native";
-import { useEffect, useMemo, useState } from "react";
+import {
+  Announcement,
+  fetchDividendHistory,
+  fetchUpcomingDividends,
+} from "@/services/market";
+import { router } from "expo-router";
+import {
+  Calculator,
+  CalendarDays,
+  History,
+  Info,
+  ReceiptText,
+} from "lucide-react-native";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
-  ScrollView,
+  Pressable,
   StyleSheet,
   Text,
   View,
@@ -15,16 +33,41 @@ export default function DividendsScreen() {
   const { colors } = useBrandTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const [dividends, setDividends] = useState<Announcement[]>([]);
+  const [history, setHistory] = useState<Announcement[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const loadDividends = useCallback(async (refresh = false) => {
+    if (refresh) {
+      setIsRefreshing(true);
+    } else {
+      setIsLoading(true);
+    }
+    setError(null);
+    try {
+      const [upcoming, past] = await Promise.all([
+        fetchUpcomingDividends(),
+        fetchDividendHistory(),
+      ]);
+      setDividends(upcoming);
+      setHistory(past);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to load dividends");
+    } finally {
+      setIsLoading(false);
+      setIsRefreshing(false);
+    }
+  }, []);
 
   useEffect(() => {
     let isMounted = true;
 
-    fetchUpcomingDividends()
-      .then((items) => {
+    Promise.all([fetchUpcomingDividends(), fetchDividendHistory()])
+      .then(([upcoming, past]) => {
         if (isMounted) {
-          setDividends(items);
+          setDividends(upcoming);
+          setHistory(past);
         }
       })
       .catch((err) => {
@@ -46,169 +89,311 @@ export default function DividendsScreen() {
   }, []);
 
   return (
-    <ScrollView
-      style={styles.screen}
-      contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={styles.content}
+    <ScreenScroll
+      refreshing={isRefreshing}
+      onRefresh={() => loadDividends(true)}
     >
-      <View style={styles.hero}>
-        <ReceiptText color={colors.gold} size={30} />
-        <Text style={styles.eyebrow}>Cash events</Text>
-        <Text style={styles.title}>Dividends</Text>
-        <Text style={styles.copy}>
-          Keep an eye on upcoming distributions before shaping your next buy.
-        </Text>
-      </View>
+      <HeroCard
+        eyebrow="Corporate actions · NSE"
+        title="Dividends"
+        subtitle="Upcoming book closures and recent NSE cash distributions."
+        icon={<ReceiptText color={colors.gold} size={22} />}
+        badge={
+          <View style={styles.countBadge}>
+            <Text style={styles.countBadgeText}>
+              {dividends.length} upcoming
+            </Text>
+          </View>
+        }
+      />
 
       {isLoading ? (
-        <View style={styles.emptyState}>
-          <ActivityIndicator color={colors.green} />
-        </View>
+        <SurfaceCard style={styles.emptyState}>
+          <ActivityIndicator color={colors.green} size="large" />
+        </SurfaceCard>
       ) : error ? (
-        <View style={styles.emptyState}>
+        <SurfaceCard style={styles.emptyState}>
           <Text style={styles.errorText} selectable>
             {error}
           </Text>
-        </View>
+          <Pressable
+            onPress={() => loadDividends(false)}
+            style={styles.ctaButton}
+          >
+            <Text style={styles.ctaButtonText}>Retry</Text>
+          </Pressable>
+        </SurfaceCard>
       ) : dividends.length === 0 ? (
-        <View style={styles.emptyState}>
-          <Text style={styles.emptyTitle}>No dividend notices yet</Text>
-          <Text style={styles.emptyCopy}>
-            Announcements will appear here when the backend publishes them.
-          </Text>
-        </View>
-      ) : (
-        dividends.map((dividend) => (
-          <View key={`${dividend.ticker}-${dividend.date}`} style={styles.card}>
-            <View style={styles.iconWrap}>
-              <CalendarDays color={colors.green} size={20} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.ticker}>{dividend.ticker}</Text>
-              <Text style={styles.company}>{dividend.company}</Text>
-              <Text style={styles.description} selectable>
-                {dividend.description}
-              </Text>
-              <Text style={styles.date}>
-                {new Date(dividend.date).toLocaleDateString()} ·{" "}
-                {dividend.event_type}
-              </Text>
-            </View>
-            <Text style={styles.amount}>
-              {dividend.amount_kes
-                ? currency.format(dividend.amount_kes)
-                : formatCompact(dividend.dividend_type)}
-            </Text>
+        <SurfaceCard style={styles.emptyState}>
+          <View style={styles.emptyIcon}>
+            <CalendarDays color={colors.green} size={24} />
           </View>
+          <Text style={styles.emptyTitle}>No upcoming dividends</Text>
+          <Text style={styles.emptyCopy}>
+            Announcements appear here as NSE boards declare payouts.
+          </Text>
+          <Pressable
+            onPress={() => router.push("/simulate")}
+            style={styles.ctaButton}
+          >
+            <Calculator color="#FFFFFF" size={16} />
+            <Text style={styles.ctaButtonText}>Simulate DRIP</Text>
+          </Pressable>
+        </SurfaceCard>
+      ) : (
+        dividends.map((dividend, idx) => (
+          <DividendCard
+            key={`up-${dividend.ticker}-${dividend.date}-${idx}`}
+            dividend={dividend}
+          />
         ))
       )}
-    </ScrollView>
+
+      {history.length > 0 ? (
+        <SurfaceCard>
+          <SectionHeader
+            title="Recent dividend history"
+            icon={<History color={colors.green} size={18} />}
+          />
+          <View style={{ gap: 10 }}>
+            {history.slice(0, 15).map((item, idx) => (
+              <View
+                key={`hist-${item.ticker}-${item.date}-${idx}`}
+                style={styles.historyRow}
+              >
+                <TickerBadge ticker={item.ticker} size={40} />
+                <View style={{ flex: 1, gap: 2 }}>
+                  <View style={styles.cardTopRow}>
+                    <Text style={styles.ticker}>{item.ticker}</Text>
+                    <View style={styles.eventPill}>
+                      <Text style={styles.eventPillText}>
+                        {item.event_type}
+                      </Text>
+                    </View>
+                  </View>
+                  <Text style={styles.company} numberOfLines={1}>
+                    {item.company} ·{" "}
+                    {item.date
+                      ? new Date(item.date).toLocaleDateString("en-KE")
+                      : ""}
+                  </Text>
+                </View>
+                <Text style={styles.amount} selectable>
+                  {item.amount_kes > 0
+                    ? currency.format(item.amount_kes)
+                    : String(item.dividend_type ?? "—")}
+                </Text>
+              </View>
+            ))}
+          </View>
+        </SurfaceCard>
+      ) : null}
+
+      <SurfaceCard>
+        <SectionHeader
+          title="Kenyan dividend rules"
+          icon={<Info color={colors.green} size={18} />}
+        />
+        <View style={styles.ruleGrid}>
+          <View style={styles.ruleBox}>
+            <Text style={styles.ruleValue}>5% WHT</Text>
+            <Text style={styles.ruleLabel}>East African residents</Text>
+          </View>
+          <View style={styles.ruleBox}>
+            <Text style={styles.ruleValue}>15% WHT</Text>
+            <Text style={styles.ruleLabel}>Non-residents (final tax)</Text>
+          </View>
+        </View>
+      </SurfaceCard>
+    </ScreenScroll>
+  );
+}
+
+function DividendCard({ dividend }: { dividend: Announcement }) {
+  const { colors } = useBrandTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+
+  return (
+    <SurfaceCard style={styles.card}>
+      <TickerBadge ticker={dividend.ticker} size={46} />
+      <View style={{ flex: 1, gap: 4 }}>
+        <View style={styles.cardTopRow}>
+          <Text style={styles.ticker}>{dividend.ticker}</Text>
+          <View style={styles.eventPill}>
+            <Text style={styles.eventPillText}>{dividend.event_type}</Text>
+          </View>
+        </View>
+        <Text style={styles.company}>{dividend.company}</Text>
+        {dividend.description ? (
+          <Text style={styles.description} selectable>
+            {dividend.description}
+          </Text>
+        ) : null}
+        <Text style={styles.date}>
+          {new Date(dividend.date).toLocaleDateString("en-KE", {
+            day: "numeric",
+            month: "short",
+            year: "numeric",
+          })}
+        </Text>
+      </View>
+      <Text style={styles.amount} selectable>
+        {dividend.amount_kes
+          ? currency.format(dividend.amount_kes)
+          : formatCompact(Number(dividend.dividend_type) || null)}
+      </Text>
+    </SurfaceCard>
   );
 }
 
 function createStyles(colors: BrandTheme) {
   return StyleSheet.create({
-    screen: {
-      flex: 1,
-      backgroundColor: colors.cloud,
+    countBadge: {
+      paddingHorizontal: 11,
+      paddingVertical: 5,
+      borderRadius: 999,
+      backgroundColor: colors.heroIcon,
+      borderWidth: 1,
+      borderColor: colors.heroBorder,
     },
-    content: {
-      padding: 18,
-      gap: 12,
-      paddingBottom: 36,
-    },
-    hero: {
-      padding: 22,
-      gap: 9,
-      borderRadius: 26,
-      backgroundColor: colors.forest,
-      marginBottom: 4,
-    },
-    eyebrow: {
-      color: colors.heroSubtle,
-      fontSize: 12,
-      fontWeight: "900",
-      textTransform: "uppercase",
-    },
-    title: {
-      color: colors.cream,
-      fontSize: 34,
-      lineHeight: 38,
-      fontWeight: "900",
-      letterSpacing: 0,
-    },
-    copy: {
-      color: colors.heroMuted,
-      lineHeight: 21,
-      fontWeight: "600",
+    countBadgeText: {
+      color: colors.gold,
+      fontSize: 11,
+      fontWeight: "800",
+      fontVariant: ["tabular-nums"],
     },
     emptyState: {
-      minHeight: 220,
+      minHeight: 190,
       alignItems: "center",
       justifyContent: "center",
-      gap: 8,
+      gap: 10,
       padding: 24,
-      borderRadius: 22,
-      backgroundColor: colors.card,
-      borderWidth: 1,
-      borderColor: colors.line,
+    },
+    emptyIcon: {
+      width: 48,
+      height: 48,
+      borderRadius: 16,
+      borderCurve: "continuous",
+      backgroundColor: colors.mint,
+      alignItems: "center",
+      justifyContent: "center",
     },
     emptyTitle: {
       color: colors.ink,
-      fontSize: 18,
+      fontSize: 17,
       fontWeight: "900",
+      textAlign: "center",
     },
     emptyCopy: {
       color: colors.slate,
       textAlign: "center",
-      fontWeight: "700",
+      fontWeight: "500",
+      lineHeight: 19,
+      maxWidth: 320,
     },
     errorText: {
       color: colors.red,
       fontWeight: "800",
       textAlign: "center",
     },
+    ctaButton: {
+      marginTop: 4,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      paddingHorizontal: 18,
+      paddingVertical: 10,
+      borderRadius: 999,
+      backgroundColor: colors.green,
+    },
+    ctaButtonText: {
+      color: "#FFFFFF",
+      fontSize: 14,
+      fontWeight: "800",
+    },
     card: {
       flexDirection: "row",
-      gap: 12,
-      padding: 14,
-      borderRadius: 20,
-      backgroundColor: colors.card,
-      borderWidth: 1,
-      borderColor: colors.line,
+      alignItems: "flex-start",
+      gap: 13,
+      padding: 16,
     },
-    iconWrap: {
-      width: 42,
-      height: 42,
-      borderRadius: 14,
+    historyRow: {
+      flexDirection: "row",
       alignItems: "center",
-      justifyContent: "center",
-      backgroundColor: colors.mint,
+      gap: 12,
+      padding: 12,
+      borderRadius: 14,
+      borderCurve: "continuous",
+      backgroundColor: colors.field,
+    },
+    cardTopRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
     },
     ticker: {
       color: colors.ink,
-      fontSize: 16,
+      fontSize: 15,
       fontWeight: "900",
+    },
+    eventPill: {
+      paddingHorizontal: 8,
+      paddingVertical: 2,
+      borderRadius: 6,
+      backgroundColor: colors.mint,
+    },
+    eventPillText: {
+      color: colors.green,
+      fontSize: 10,
+      fontWeight: "800",
+      textTransform: "uppercase",
     },
     company: {
       color: colors.slate,
-      fontWeight: "700",
+      fontSize: 12,
+      fontWeight: "600",
     },
     description: {
       color: colors.ink,
-      marginTop: 7,
-      lineHeight: 19,
-      fontWeight: "600",
+      marginTop: 3,
+      lineHeight: 18,
+      fontSize: 13,
+      fontWeight: "500",
     },
     date: {
       color: colors.green,
-      marginTop: 8,
+      marginTop: 3,
       fontSize: 12,
-      fontWeight: "900",
+      fontWeight: "800",
     },
     amount: {
       color: colors.ink,
+      fontSize: 15,
       fontWeight: "900",
+      fontVariant: ["tabular-nums"],
+    },
+    ruleGrid: {
+      flexDirection: "row",
+      gap: 10,
+    },
+    ruleBox: {
+      flex: 1,
+      padding: 13,
+      borderRadius: 14,
+      borderCurve: "continuous",
+      backgroundColor: colors.field,
+      gap: 3,
+    },
+    ruleValue: {
+      color: colors.ink,
+      fontSize: 17,
+      fontWeight: "900",
+      fontVariant: ["tabular-nums"],
+    },
+    ruleLabel: {
+      color: colors.slate,
+      fontSize: 12,
+      fontWeight: "600",
     },
   });
 }

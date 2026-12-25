@@ -1,16 +1,16 @@
 import axios from "axios";
-import AsyncStorage from "@react-native-async-storage/async-storage";
 
 import { API_BASE_URL, API_TIMEOUT_MS } from "./config";
+import { tokenStorage } from "./token-storage";
 
+// eslint-disable-next-line import/no-named-as-default-member
 export const api = axios.create({
   baseURL: API_BASE_URL,
   timeout: API_TIMEOUT_MS,
 });
 
-// Add token to requests
 api.interceptors.request.use(async (config) => {
-  const token = await AsyncStorage.getItem("authToken");
+  const token = await tokenStorage.getToken();
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
@@ -47,6 +47,6 @@ export const authService = {
   },
 
   logout: async () => {
-    await AsyncStorage.removeItem("authToken");
+    await tokenStorage.removeToken();
   },
 };

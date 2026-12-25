@@ -1,149 +1,80 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { API_BASE_URL } from "./config";
+import {
+  normalizeAnnouncement,
+  normalizeDetailedQuote,
+  normalizeQuoteList,
+  parseQuotesCache,
+  serializeQuotesCache,
+  type Announcement,
+  type CachedQuotesEnvelope,
+  type DetailedQuote,
+  type RawAnnouncement,
+  type RawQuote,
+  type Quote,
+} from "./quote-normalizer";
 
-export type Announcement = {
-  ticker: string;
-  company: string;
-  dividend_type: number;
-  date: string;
-  amount_kes: number;
-  event_type: string;
-  description: string;
-};
+export {
+  PRICE_SOURCE_LABEL,
+  normalizeAnnouncement,
+  normalizeDetailedQuote,
+  normalizeQuote,
+  normalizeQuoteList,
+  parseNumber,
+  parseQuotesCache,
+  repairText,
+  serializeQuotesCache,
+} from "./quote-normalizer";
 
-/**
- * Which field the displayed price actually came from. The NSE scraper does not
- * publish a last-traded price on /quotes - only previous close, open, and (on
- * the detailed endpoint) the day's average - so the UI has to say what it is
- * showing rather than call an opening price "the price".
- */
-export type PriceSource = "last" | "average" | "open" | "previous" | "none";
+export type {
+  Announcement,
+  CachedQuotesEnvelope,
+  DetailedQuote,
+  DividendSource,
+  PriceSource,
+  Quote,
+  RawAnnouncement,
+  RawQuote,
+} from "./quote-normalizer";
 
-export const PRICE_SOURCE_LABEL: Record<PriceSource, string> = {
-  last: "Last traded",
-  average: "Average today",
-  open: "Opening price",
-  previous: "Previous close",
-  none: "No price",
-};
+const QUOTES_CACHE_KEY = "@mavuno/quotes_cache_v1";
 
-export type Quote = {
-  ticker: string;
-  name: string;
-  sector?: string | null;
-  price: number;
-  priceSource: PriceSource;
-  previous?: number | null;
-  open?: number | null;
-  average?: number | null;
-  volume?: number | null;
-  turnover?: number | null;
-  changePct: number;
-};
+let memoryCache: CachedQuotesEnvelope | null = null;
 
-export type DetailedQuote = Quote & {
-  deals?: number | null;
-  day_range?: string | null;
-  week_52_range?: string | null;
-  average_volume?: number | null;
-  beta?: number | null;
-  shares_issued?: number | null;
-  year_end?: string | null;
-  par_value?: number | null;
-  profile?: string | null;
-  error?: string | null;
-  scraped_at?: string | null;
-};
+export function getMemoryCachedQuotes(): CachedQuotesEnvelope | null {
+  return memoryCache;
+}
 
-type RawQuote = Partial<DetailedQuote> & {
-  price?: number | string | null;
-  change_pct?: number | string | null;
-};
-
-function parseNumber(value: unknown): number | null {
-  if (typeof value === "number") {
-    return Number.isFinite(value) ? value : null;
+export async function readCachedQuotes(): Promise<CachedQuotesEnvelope | null> {
+  if (memoryCache) {
+    return memoryCache;
   }
-
-  if (typeof value === "string") {
-    const cleaned = value.trim().replace(/,/g, "");
-    if (!cleaned || cleaned === "-") {
-      return null;
+  try {
+    const raw = await AsyncStorage.getItem(QUOTES_CACHE_KEY);
+    const parsed = parseQuotesCache(raw);
+    if (parsed) {
+      memoryCache = parsed;
     }
-
-    const suffix = cleaned.at(-1)?.toUpperCase();
-    const multipliers: Record<string, number> = {
-      K: 1_000,
-      M: 1_000_000,
-      B: 1_000_000_000,
-    };
-    const multiplier = suffix ? multipliers[suffix] : undefined;
-    const numericPart = multiplier ? cleaned.slice(0, -1) : cleaned;
-    const parsed = Number(numericPart);
-    return Number.isFinite(parsed) ? parsed * (multiplier ?? 1) : null;
+    return parsed;
+  } catch {
+    return null;
   }
-
-  return null;
 }
 
-/**
- * Pick the most meaningful price the payload actually carries, and report
- * which one it was. /quotes currently ships no `price` field at all, so in
- * practice list rows show the opening price and say so.
- */
-function pickPrice(
-  last: number | null,
-  average: number | null,
-  open: number | null,
-  previous: number | null,
-): [number, PriceSource] {
-  if (last) return [last, "last"];
-  if (average) return [average, "average"];
-  if (open) return [open, "open"];
-  if (previous) return [previous, "previous"];
-  return [0, "none"];
-}
-
-function normalizeQuote(raw: RawQuote): Quote {
-  const previous = parseNumber(raw.previous);
-  const open = parseNumber(raw.open);
-  const average = parseNumber(raw.average);
-  const last = parseNumber(raw.price);
-
-  const [price, priceSource] = pickPrice(last, average, open, previous);
-  const changePct =
-    parseNumber(raw.change_pct) ??
-    (previous && price ? ((price - previous) / previous) * 100 : 0);
-
-  return {
-    ticker: String(raw.ticker ?? "").trim(),
-    name: String(raw.name ?? raw.ticker ?? "Unknown stock").trim(),
-    sector: raw.sector ?? null,
-    price,
-    priceSource,
-    previous,
-    open,
-    average,
-    volume: parseNumber(raw.volume),
-    turnover: parseNumber(raw.turnover),
-    changePct,
-  };
-}
-
-function normalizeDetailedQuote(raw: RawQuote): DetailedQuote {
-  return {
-    ...normalizeQuote(raw),
-    deals: parseNumber(raw.deals),
-    day_range: raw.day_range ?? null,
-    week_52_range: raw.week_52_range ?? null,
-    average_volume: parseNumber(raw.average_volume),
-    beta: parseNumber(raw.beta),
-    shares_issued: parseNumber(raw.shares_issued),
-    year_end: raw.year_end ?? null,
-    par_value: parseNumber(raw.par_value),
-    profile: raw.profile ?? null,
-    error: raw.error ?? null,
-    scraped_at: raw.scraped_at ?? null,
-  };
+async function writeCachedQuotes(quotes: Quote[]): Promise<void> {
+  if (quotes.length === 0) {
+    return;
+  }
+  const now = new Date();
+  memoryCache = { cachedAt: now.toISOString(), quotes };
+  try {
+    await AsyncStorage.setItem(
+      QUOTES_CACHE_KEY,
+      serializeQuotesCache(quotes, now),
+    );
+  } catch {
+    // Best-effort local cache; ignore storage quota errors.
+  }
 }
 
 async function requestJson<T>(path: string): Promise<T> {
@@ -156,39 +87,53 @@ async function requestJson<T>(path: string): Promise<T> {
   return response.json();
 }
 
-export async function fetchQuotes() {
+export async function fetchQuotes(): Promise<Quote[]> {
   const data = await requestJson<{ Quotes?: RawQuote[]; quotes?: RawQuote[] }>(
     "/quotes",
   );
   const rows = data.Quotes ?? data.quotes ?? [];
-  const seen = new Set<string>();
-
-  return rows
-    .map(normalizeQuote)
-    .filter((quote) => {
-      if (!quote.ticker || seen.has(quote.ticker)) {
-        return false;
-      }
-      seen.add(quote.ticker);
-      return true;
-    })
-    .sort((a, b) => a.ticker.localeCompare(b.ticker));
+  const normalized = normalizeQuoteList(rows);
+  await writeCachedQuotes(normalized);
+  return normalized;
 }
 
-export async function fetchDetailedQuote(ticker: string) {
+export async function fetchDetailedQuote(
+  ticker: string,
+): Promise<DetailedQuote> {
   const data = await requestJson<RawQuote>(
-    `/detailed-quotes/${encodeURIComponent(ticker)}`,
+    `/detailed-quotes/${encodeURIComponent(ticker.trim().toUpperCase())}`,
   );
   return normalizeDetailedQuote(data);
 }
 
-export async function fetchUpcomingDividends() {
+export async function fetchUpcomingDividends(): Promise<Announcement[]> {
   const data = await requestJson<{
-    Dividends?: Announcement[];
-    dividends?: Announcement[];
+    Dividends?: RawAnnouncement[];
+    dividends?: RawAnnouncement[];
   }>("/dividends/upcoming");
 
-  return (data.Dividends ?? data.dividends ?? []).sort(
-    (a, b) => new Date(a.date).getTime() - new Date(b.date).getTime(),
-  );
+  return (data.Dividends ?? data.dividends ?? [])
+    .map(normalizeAnnouncement)
+    .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+}
+
+export async function fetchDividendHistory(
+  ticker?: string,
+): Promise<Announcement[]> {
+  try {
+    const query = ticker
+      ? `?ticker=${encodeURIComponent(ticker.trim().toUpperCase())}`
+      : "";
+    const data = await requestJson<{
+      Dividends?: RawAnnouncement[];
+      dividends?: RawAnnouncement[];
+    }>(`/dividends/history${query}`);
+
+    return (data.Dividends ?? data.dividends ?? [])
+      .map(normalizeAnnouncement)
+      .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  } catch {
+    // Endpoint returns 404 before drip-orch redeployment; degrade gracefully.
+    return [];
+  }
 }

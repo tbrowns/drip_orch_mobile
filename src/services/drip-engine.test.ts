@@ -15,6 +15,7 @@ import {
   DripEngineError,
   NON_RESIDENT_WHT_RATE,
   brokerageFee,
+  computeBreakEvenLots,
   planPurchase,
   simulateDripLocally,
   type DripSimulateRequest,
@@ -288,3 +289,51 @@ describe("simulateDripLocally - rejected input", () => {
     });
   }
 });
+
+describe("computeBreakEvenLots", () => {
+  it("finds the exact minimum share count needed to buy 1 whole share after fees", () => {
+    const lots = computeBreakEvenLots(20, 1.5, 1, DEFAULT_ASSUMPTIONS);
+    assert.ok(lots !== null);
+    // 1 share (20) + KES 100 floor = 120; net DPS = 1.5 * 0.95 = 1.425 -> ceil(120 / 1.425) = 85
+    assert.equal(lots.min_shares_to_reinvest, 85);
+
+    const below = simulateDripLocally({
+      shares_held: 84,
+      price: 20,
+      dividend_per_share: 1.5,
+      years: 1,
+      payments_per_year: 1,
+    });
+    const atThreshold = simulateDripLocally({
+      shares_held: 85,
+      price: 20,
+      dividend_per_share: 1.5,
+      years: 1,
+      payments_per_year: 1,
+    });
+    assert.equal(below.periods[0].shares_bought, 0);
+    assert.equal(atThreshold.periods[0].shares_bought, 1);
+  });
+
+  it("finds the efficient lot size where the KES 100 floor stops binding", () => {
+    const lots = computeBreakEvenLots(20, 1.5, 1, DEFAULT_ASSUMPTIONS);
+    assert.ok(lots !== null);
+    assert.ok(lots.efficient_shares_threshold > lots.min_shares_to_reinvest);
+
+    const sim = simulateDripLocally({
+      shares_held: lots.efficient_shares_threshold,
+      price: 20,
+      dividend_per_share: 1.5,
+      years: 1,
+      payments_per_year: 1,
+    });
+    const tradeCost = sim.periods[0].shares_bought * 20;
+    assert.ok(tradeCost >= lots.floor_trade_threshold_kes);
+  });
+
+  it("returns null for non-dividend or zero-priced stocks", () => {
+    assert.equal(computeBreakEvenLots(20, 0), null);
+    assert.equal(computeBreakEvenLots(0, 1.5), null);
+  });
+});
+

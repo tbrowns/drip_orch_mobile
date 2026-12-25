@@ -1,9 +1,17 @@
+import { DripGrowthChart } from "@/components/drip-chart";
+import {
+  HeroCard,
+  ScreenScroll,
+  SectionHeader,
+  SurfaceCard,
+} from "@/components/ui";
 import { currency, type BrandTheme } from "@/constants/brand";
 import { useBrandTheme } from "@/hooks/use-brand-theme";
 import {
   DEFAULT_ASSUMPTIONS,
   DRIP_LIMITS,
   NON_RESIDENT_WHT_RATE,
+  computeBreakEvenLots,
   describeDripError,
   fetchPortfolioProjection,
   simulateDrip,
@@ -18,11 +26,13 @@ import {
   type Announcement,
 } from "@/services/market";
 import { useAuthStore } from "@/store/authStore";
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import {
+  AlertTriangle,
   Calculator,
   ChevronDown,
   ChevronUp,
+  SlidersHorizontal,
   TrendingUp,
   WalletCards,
 } from "lucide-react-native";
@@ -44,6 +54,75 @@ const PAYMENT_OPTIONS: { value: PaymentsPerYear; label: string }[] = [
   { value: 1, label: "Annual" },
   { value: 2, label: "Semi-annual" },
   { value: 4, label: "Quarterly" },
+];
+
+type ScenarioPreset = {
+  id: string;
+  label: string;
+  subtitle: string;
+  ticker: string;
+  shares: string;
+  price: string;
+  dps: string;
+  years: number;
+  payments: PaymentsPerYear;
+  priceGrowth: string;
+  divGrowth: string;
+};
+
+const SCENARIO_PRESETS: ScenarioPreset[] = [
+  {
+    id: "scom",
+    label: "SCOM · 10y",
+    subtitle: "5,000 sh · KES 1.20 DPS",
+    ticker: "SCOM",
+    shares: "5000",
+    price: "18.50",
+    dps: "1.20",
+    years: 10,
+    payments: 2,
+    priceGrowth: "4",
+    divGrowth: "3",
+  },
+  {
+    id: "eqty",
+    label: "EQTY · 15y",
+    subtitle: "2,000 sh · KES 4.00 DPS",
+    ticker: "EQTY",
+    shares: "2000",
+    price: "48.00",
+    dps: "4.00",
+    years: 15,
+    payments: 1,
+    priceGrowth: "5",
+    divGrowth: "5",
+  },
+  {
+    id: "eabl",
+    label: "EABL · 10y",
+    subtitle: "500 sh · KES 7.00 DPS",
+    ticker: "EABL",
+    shares: "500",
+    price: "175.00",
+    dps: "7.00",
+    years: 10,
+    payments: 2,
+    priceGrowth: "4",
+    divGrowth: "4",
+  },
+  {
+    id: "floor",
+    label: "KES 100 floor test",
+    subtitle: "Small lot where fee binds",
+    ticker: "",
+    shares: "1000",
+    price: "35.30",
+    dps: "1.20",
+    years: 1,
+    payments: 1,
+    priceGrowth: "0",
+    divGrowth: "0",
+  },
 ];
 
 const wholeKes = new Intl.NumberFormat("en-KE", { maximumFractionDigits: 0 });
@@ -84,26 +163,65 @@ export default function SimulateScreen() {
   const { colors } = useBrandTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const user = useAuthStore((state) => state.user);
+  const params = useLocalSearchParams<{
+    ticker?: string;
+    price?: string;
+    dps?: string;
+  }>();
+
+  const incomingTicker = (
+    Array.isArray(params.ticker) ? params.ticker[0] : params.ticker
+  )
+    ?.toUpperCase()
+    .replace(/[^A-Z0-9.\-&]/g, "");
+  const incomingPrice = Array.isArray(params.price)
+    ? params.price[0]
+    : params.price;
+  const incomingDps = Array.isArray(params.dps) ? params.dps[0] : params.dps;
+  const paramKey = `${incomingTicker ?? ""}:${incomingPrice ?? ""}:${incomingDps ?? ""}`;
 
   // Position
-  const [ticker, setTicker] = useState("");
-  const [sharesHeld, setSharesHeld] = useState("1000");
-  const [price, setPrice] = useState("");
-  const [dividend, setDividend] = useState("");
+  const [appliedParamKey, setAppliedParamKey] = useState(paramKey);
+  const [ticker, setTicker] = useState(incomingTicker ?? "");
+  const [sharesHeld, setSharesHeld] = useState("2000");
+  const [price, setPrice] = useState(
+    incomingPrice && Number(incomingPrice) > 0 ? incomingPrice : "48.00",
+  );
+  const [dividend, setDividend] = useState(
+    incomingDps && Number(incomingDps) >= 0 ? incomingDps : "4.00",
+  );
   const [quoteName, setQuoteName] = useState<string | null>(null);
-  const [quoteLoading, setQuoteLoading] = useState(false);
+  const [quoteLoading, setQuoteLoading] = useState(
+    Boolean(incomingTicker && incomingTicker.length >= 2),
+  );
   const [quoteError, setQuoteError] = useState<string | null>(null);
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
+
+  if (paramKey !== appliedParamKey) {
+    setAppliedParamKey(paramKey);
+    if (incomingTicker) {
+      setTicker(incomingTicker);
+      setQuoteName(null);
+      setQuoteError(null);
+      setQuoteLoading(incomingTicker.length >= 2);
+    }
+    if (incomingPrice && Number(incomingPrice) > 0) {
+      setPrice(incomingPrice);
+    }
+    if (incomingDps && Number(incomingDps) >= 0) {
+      setDividend(incomingDps);
+    }
+  }
 
   // Horizon
   const [years, setYears] = useState<number>(DRIP_LIMITS.defaultYears);
   const [yearsText, setYearsText] = useState(String(DRIP_LIMITS.defaultYears));
   const [payments, setPayments] = useState<PaymentsPerYear>(1);
 
-  // Assumptions (percent inputs are human-friendly: "2.12" means 0.0212)
+  // Assumptions
   const [showAssumptions, setShowAssumptions] = useState(false);
-  const [priceGrowth, setPriceGrowth] = useState("0");
-  const [dividendGrowth, setDividendGrowth] = useState("0");
+  const [priceGrowth, setPriceGrowth] = useState("4");
+  const [dividendGrowth, setDividendGrowth] = useState("4");
   const [isResident, setIsResident] = useState(true);
   const [brokerage, setBrokerage] = useState(
     String(DEFAULT_ASSUMPTIONS.brokerage_rate * 100),
@@ -128,7 +246,6 @@ export default function SimulateScreen() {
   const [portfolioLoading, setPortfolioLoading] = useState(false);
   const [portfolioError, setPortfolioError] = useState<string | null>(null);
 
-  // Upcoming dividend notices are only a hint; the backend resolves the DPS itself.
   useEffect(() => {
     let cancelled = false;
     fetchUpcomingDividends()
@@ -137,15 +254,12 @@ export default function SimulateScreen() {
           setAnnouncements(items);
         }
       })
-      .catch(() => {
-        // Hint only; ignore failures.
-      });
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
   }, []);
 
-  // Prefill the price from /detailed-quotes/{ticker} once the user stops typing.
   useEffect(() => {
     const symbol = ticker.trim();
     if (symbol.length < 2) {
@@ -162,6 +276,9 @@ export default function SimulateScreen() {
         setQuoteName(quote.name);
         if (quote.price > 0) {
           setPrice(String(quote.price));
+        }
+        if (quote.trailingDividend && quote.trailingDividend > 0) {
+          setDividend(String(quote.trailingDividend));
         }
         setQuoteError(null);
       } catch (err) {
@@ -194,6 +311,21 @@ export default function SimulateScreen() {
       .filter((item) => item.ticker === symbol && item.amount_kes > 0)
       .slice(0, 3);
   }, [announcements, ticker]);
+
+  function applyPreset(preset: ScenarioPreset) {
+    setTicker(preset.ticker);
+    setQuoteName(null);
+    setQuoteError(null);
+    setQuoteLoading(preset.ticker.length >= 2);
+    setSharesHeld(preset.shares);
+    setPrice(preset.price);
+    setDividend(preset.dps);
+    applyYears(preset.years);
+    setPayments(preset.payments);
+    setPriceGrowth(preset.priceGrowth);
+    setDividendGrowth(preset.divGrowth);
+    setError(null);
+  }
 
   function handleTickerChange(text: string) {
     const symbol = text.toUpperCase().replace(/[^A-Z0-9.\-&]/g, "");
@@ -342,8 +474,6 @@ export default function SimulateScreen() {
     router.push("/login");
   }
 
-  // No login gate: /drip/simulate is not deployed, so this falls through to the
-  // on-device engine, which needs no token. Signing in only adds the backend path.
   async function handleSimulate() {
     const request = buildRequest();
     if (!request.ok) {
@@ -409,118 +539,135 @@ export default function SimulateScreen() {
     }
   }
 
+  const estInitialValue =
+    (parseNumberInput(sharesHeld) ?? 0) * (parseNumberInput(price) ?? 0);
+  const estGrossYield =
+    (parseNumberInput(price) ?? 0) > 0
+      ? (((parseNumberInput(dividend) ?? 0) / (parseNumberInput(price) ?? 1)) *
+          100)
+      : 0;
+
   return (
-    <ScrollView
-      style={styles.screen}
-      contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={styles.content}
-      keyboardShouldPersistTaps="handled"
-    >
-      <View style={styles.hero}>
-        <View style={styles.heroIcon}>
-          <Calculator color={colors.gold} size={30} />
-        </View>
-        <Text style={styles.eyebrow}>Dividend reinvestment</Text>
-        <Text style={styles.title}>DRIP simulator</Text>
-        <Text style={styles.heroCopy}>
-          See how reinvesting NSE dividends compounds a position after
-          withholding tax and brokerage, versus simply collecting the cash.
-        </Text>
-      </View>
-
-      {!user ? (
-        <View style={styles.notice}>
-          <Text style={styles.noticeText}>
-            Simulations run on your Mavuno account. Fill in the form, then log
-            in to run it.
-          </Text>
-          <Pressable
-            style={styles.noticeButton}
-            onPress={() => router.push("/login")}
-          >
-            <Text style={styles.noticeButtonText}>Login</Text>
-          </Pressable>
-        </View>
-      ) : null}
-
-      {/* Position */}
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Position</Text>
-
-        <View style={styles.field}>
-          <Text style={styles.label}>Ticker (optional)</Text>
-          <View style={styles.inputRow}>
-            <TextInput
-              value={ticker}
-              onChangeText={handleTickerChange}
-              placeholder="SCOM"
-              placeholderTextColor="#8A9892"
-              autoCapitalize="characters"
-              autoCorrect={false}
-              style={[styles.input, styles.inputGrow]}
-            />
-            {quoteLoading ? (
-              <ActivityIndicator color={colors.green} />
-            ) : null}
-          </View>
-          {quoteName ? (
-            <Text style={styles.hintStrong}>{quoteName}</Text>
-          ) : quoteError ? (
-            <Text style={styles.hintError}>{quoteError}</Text>
-          ) : (
-            <Text style={styles.hint}>
-              With a ticker the server uses its stored NSE price and dividend
-              record. Leave blank to enter both values yourself.
+    <ScreenScroll includeTopInset>
+      <HeroCard
+        eyebrow="NSE dividend compounding"
+        title="DRIP simulator"
+        subtitle="Project dividend reinvestment net of Kenyan tax and brokerage."
+        icon={<Calculator color={colors.gold} size={22} />}
+      >
+        <View style={styles.heroSummaryRow}>
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text style={styles.heroMetricLabel}>Starting stake</Text>
+            <Text style={styles.heroMetricValue}>
+              {estInitialValue > 0 ? currency.format(estInitialValue) : "—"}
             </Text>
-          )}
+          </View>
+          <View style={styles.heroDivider} />
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text style={styles.heroMetricLabel}>Headline yield</Text>
+            <Text style={[styles.heroMetricValue, { color: colors.gold }]}>
+              {estGrossYield > 0 ? `${percent.format(estGrossYield)}%` : "—"}
+            </Text>
+          </View>
+          <View style={styles.heroDivider} />
+          <View style={{ flex: 0.9, gap: 2 }}>
+            <Text style={styles.heroMetricLabel}>Horizon</Text>
+            <Text style={styles.heroMetricValue}>{years} yrs</Text>
+          </View>
         </View>
+      </HeroCard>
 
-        <View style={styles.field}>
-          <Text style={styles.label}>Shares held</Text>
-          <TextInput
-            value={sharesHeld}
-            onChangeText={setSharesHeld}
-            keyboardType="number-pad"
-            placeholder="1000"
-            placeholderTextColor="#8A9892"
-            style={styles.input}
-          />
-        </View>
+      {/* One-Tap Quick Scenarios */}
+      <View style={{ gap: 8 }}>
+        <Text style={styles.stripTitle}>Quick NSE scenarios</Text>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ gap: 10, paddingRight: 8 }}
+        >
+          {SCENARIO_PRESETS.map((preset) => (
+            <Pressable
+              key={preset.id}
+              onPress={() => applyPreset(preset)}
+              style={({ pressed }) => [
+                styles.scenarioCard,
+                pressed && { opacity: 0.8 },
+              ]}
+            >
+              <Text style={styles.scenarioTitle}>{preset.label}</Text>
+              <Text style={styles.scenarioSub}>{preset.subtitle}</Text>
+            </Pressable>
+          ))}
+        </ScrollView>
       </View>
 
-      {/* Price and dividend */}
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Price and dividend</Text>
+      {/* Position & Valuation */}
+      <SurfaceCard>
+        <SectionHeader title="Position & payout" />
+
+        <View style={styles.fieldRow}>
+          <View style={[styles.field, { flex: 1.1 }]}>
+            <Text style={styles.label}>Ticker (optional)</Text>
+            <View style={styles.inputRow}>
+              <TextInput
+                value={ticker}
+                onChangeText={handleTickerChange}
+                placeholder="SCOM"
+                placeholderTextColor={colors.muted}
+                autoCapitalize="characters"
+                autoCorrect={false}
+                style={[styles.input, styles.inputGrow]}
+              />
+              {quoteLoading ? (
+                <ActivityIndicator color={colors.green} />
+              ) : null}
+            </View>
+          </View>
+
+          <View style={[styles.field, { flex: 1 }]}>
+            <Text style={styles.label}>Shares held</Text>
+            <TextInput
+              value={sharesHeld}
+              onChangeText={setSharesHeld}
+              keyboardType="number-pad"
+              placeholder="1000"
+              placeholderTextColor={colors.muted}
+              style={styles.input}
+            />
+          </View>
+        </View>
+
+        {quoteName ? (
+          <Text style={styles.hintStrong}>Loaded quote: {quoteName}</Text>
+        ) : quoteError ? (
+          <Text style={styles.hintError}>{quoteError}</Text>
+        ) : null}
 
         <View style={styles.fieldRow}>
           <View style={[styles.field, styles.fieldHalf]}>
-            <Text style={styles.label}>Price (KES)</Text>
+            <Text style={styles.label}>Share price (KES)</Text>
             <TextInput
               value={price}
               onChangeText={setPrice}
               keyboardType="decimal-pad"
-              placeholder={ticker ? "From quote" : "20.00"}
-              placeholderTextColor="#8A9892"
+              placeholder="20.00"
+              placeholderTextColor={colors.muted}
               style={styles.input}
             />
           </View>
           <View style={[styles.field, styles.fieldHalf]}>
-            <Text style={styles.label}>Dividend / share (KES, yearly)</Text>
+            <Text style={styles.label}>Annual DPS (KES)</Text>
             <TextInput
               value={dividend}
               onChangeText={setDividend}
               keyboardType="decimal-pad"
-              placeholder={ticker ? "From server" : "1.50"}
-              placeholderTextColor="#8A9892"
+              placeholder="1.50"
+              placeholderTextColor={colors.muted}
               style={styles.input}
             />
           </View>
         </View>
-        <Text style={styles.hint}>
-          {ticker
-            ? "Price is prefilled from the latest NSE quote. The dividend lookup is not deployed yet, so enter the gross annual dividend per share yourself."
-            : "Gross annual dividend per share, before withholding tax."}
-        </Text>
+
         {tickerAnnouncements.length > 0 ? (
           <View style={styles.announcementBox}>
             <Text style={styles.hintStrong}>Recent notices for {ticker}</Text>
@@ -530,19 +677,18 @@ export default function SimulateScreen() {
                 style={styles.hint}
               >
                 {currency.format(item.amount_kes)} · {item.event_type} ·{" "}
-                {new Date(item.date).toLocaleDateString()}
+                {new Date(item.date).toLocaleDateString("en-KE")}
               </Text>
             ))}
           </View>
         ) : null}
-      </View>
+      </SurfaceCard>
 
       {/* Horizon */}
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Horizon</Text>
+      <SurfaceCard>
+        <SectionHeader title="Horizon" />
 
         <View style={styles.field}>
-          <Text style={styles.label}>Years (1–40)</Text>
           <View style={styles.stepperRow}>
             <Pressable
               style={styles.stepperButton}
@@ -566,6 +712,7 @@ export default function SimulateScreen() {
               <Text style={styles.stepperButtonText}>+</Text>
             </Pressable>
           </View>
+
           <View style={styles.chipRow}>
             {YEAR_PRESETS.map((preset) => {
               const active = years === preset;
@@ -578,7 +725,7 @@ export default function SimulateScreen() {
                   <Text
                     style={[styles.chipText, active && styles.chipTextActive]}
                   >
-                    {preset}y
+                    {preset} {preset === 1 ? "yr" : "yrs"}
                   </Text>
                 </Pressable>
               );
@@ -587,7 +734,7 @@ export default function SimulateScreen() {
         </View>
 
         <View style={styles.field}>
-          <Text style={styles.label}>Payments per year</Text>
+          <Text style={styles.label}>Dividend distributions per year</Text>
           <View style={styles.segment}>
             {PAYMENT_OPTIONS.map((option) => {
               const active = payments === option.value;
@@ -610,32 +757,49 @@ export default function SimulateScreen() {
             })}
           </View>
         </View>
-      </View>
+      </SurfaceCard>
 
-      {/* Assumptions */}
-      <View style={styles.section}>
+      {/* Kenyan Tax & Brokerage Assumptions */}
+      <SurfaceCard>
         <Pressable
           style={styles.sectionToggle}
           onPress={() => setShowAssumptions((value) => !value)}
         >
-          <Text style={styles.sectionTitle}>Assumptions</Text>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <SlidersHorizontal color={colors.green} size={18} />
+            <Text style={styles.sectionTitle}>Tax, fees &amp; growth rules</Text>
+          </View>
           {showAssumptions ? (
             <ChevronUp color={colors.slate} size={20} />
           ) : (
             <ChevronDown color={colors.slate} size={20} />
           )}
         </Pressable>
-        <Text style={styles.hint}>
-          {isResident ? "5%" : "15%"} withholding tax ·{" "}
-          {percent.format(parseNumberInput(brokerage) ?? 2.12)}% brokerage (min
-          KES {wholeKes.format(parseNumberInput(minBrokerage) ?? 100)}) ·{" "}
-          {reinvestLeftover ? "leftover cash carried" : "leftover paid out"}
-        </Text>
+
+        <View style={styles.assumptionPills}>
+          <View style={styles.assumptionBadge}>
+            <Text style={styles.assumptionBadgeText}>
+              {isResident ? "5% Resident WHT" : "15% Non-resident WHT"}
+            </Text>
+          </View>
+          <View style={styles.assumptionBadge}>
+            <Text style={styles.assumptionBadgeText}>
+              {percent.format(parseNumberInput(brokerage) ?? 2.12)}% fee (min KES{" "}
+              {wholeKes.format(parseNumberInput(minBrokerage) ?? 100)})
+            </Text>
+          </View>
+          <View style={styles.assumptionBadge}>
+            <Text style={styles.assumptionBadgeText}>
+              {parseNumberInput(priceGrowth) ?? 0}% price /{" "}
+              {parseNumberInput(dividendGrowth) ?? 0}% DPS growth
+            </Text>
+          </View>
+        </View>
 
         {showAssumptions ? (
-          <>
+          <View style={{ gap: 14, paddingTop: 4 }}>
             <View style={styles.field}>
-              <Text style={styles.label}>Withholding tax</Text>
+              <Text style={styles.label}>Withholding tax residency</Text>
               <View style={styles.segment}>
                 <Pressable
                   onPress={() => setIsResident(true)}
@@ -647,7 +811,7 @@ export default function SimulateScreen() {
                       isResident && styles.segmentTextActive,
                     ]}
                   >
-                    Resident 5%
+                    Resident (5%)
                   </Text>
                 </Pressable>
                 <Pressable
@@ -663,7 +827,7 @@ export default function SimulateScreen() {
                       !isResident && styles.segmentTextActive,
                     ]}
                   >
-                    Non-resident 15%
+                    Non-resident (15%)
                   </Text>
                 </Pressable>
               </View>
@@ -677,48 +841,43 @@ export default function SimulateScreen() {
                   onChangeText={setBrokerage}
                   keyboardType="decimal-pad"
                   placeholder="2.12"
-                  placeholderTextColor="#8A9892"
+                  placeholderTextColor={colors.muted}
                   style={styles.input}
                 />
               </View>
               <View style={[styles.field, styles.fieldHalf]}>
-                <Text style={styles.label}>Minimum brokerage (KES)</Text>
+                <Text style={styles.label}>Fee floor (KES)</Text>
                 <TextInput
                   value={minBrokerage}
                   onChangeText={setMinBrokerage}
                   keyboardType="decimal-pad"
                   placeholder="100"
-                  placeholderTextColor="#8A9892"
+                  placeholderTextColor={colors.muted}
                   style={styles.input}
                 />
               </View>
             </View>
-            <Text style={styles.hint}>
-              2.12% approximates the all-in cost of a small NSE buy (commission,
-              VAT, NSE, CMA, CDSC and ICF levies). Set the minimum to 0 to
-              disable it.
-            </Text>
 
             <View style={styles.fieldRow}>
               <View style={[styles.field, styles.fieldHalf]}>
-                <Text style={styles.label}>Price growth (% / year)</Text>
+                <Text style={styles.label}>Price growth (% / yr)</Text>
                 <TextInput
                   value={priceGrowth}
                   onChangeText={setPriceGrowth}
                   keyboardType="numbers-and-punctuation"
                   placeholder="0"
-                  placeholderTextColor="#8A9892"
+                  placeholderTextColor={colors.muted}
                   style={styles.input}
                 />
               </View>
               <View style={[styles.field, styles.fieldHalf]}>
-                <Text style={styles.label}>Dividend growth (% / year)</Text>
+                <Text style={styles.label}>Dividend growth (% / yr)</Text>
                 <TextInput
                   value={dividendGrowth}
                   onChangeText={setDividendGrowth}
                   keyboardType="numbers-and-punctuation"
                   placeholder="0"
-                  placeholderTextColor="#8A9892"
+                  placeholderTextColor={colors.muted}
                   style={styles.input}
                 />
               </View>
@@ -728,7 +887,7 @@ export default function SimulateScreen() {
               <View style={styles.switchCopy}>
                 <Text style={styles.switchTitle}>Carry leftover cash</Text>
                 <Text style={styles.hint}>
-                  Off pays out cash that cannot buy a whole share.
+                  Roll uninvested shillings forward to the next payout.
                 </Text>
               </View>
               <Switch
@@ -737,11 +896,14 @@ export default function SimulateScreen() {
                 trackColor={{ true: colors.green, false: colors.line }}
               />
             </View>
+
             <View style={styles.switchRow}>
               <View style={styles.switchCopy}>
-                <Text style={styles.switchTitle}>Allow fractional shares</Text>
+                <Text style={styles.switchTitle}>
+                  Hypothetical fractional shares
+                </Text>
                 <Text style={styles.hint}>
-                  The NSE trades whole shares only; on is hypothetical.
+                  NSE trades whole shares only; toggle on to compare friction.
                 </Text>
               </View>
               <Switch
@@ -750,9 +912,9 @@ export default function SimulateScreen() {
                 trackColor={{ true: colors.green, false: colors.line }}
               />
             </View>
-          </>
+          </View>
         ) : null}
-      </View>
+      </SurfaceCard>
 
       {error ? (
         <View style={styles.errorBox}>
@@ -763,29 +925,32 @@ export default function SimulateScreen() {
       ) : null}
 
       <Pressable
-        style={[styles.primaryButton, isSubmitting && styles.buttonDisabled]}
+        style={({ pressed }) => [
+          styles.primaryButton,
+          isSubmitting && styles.buttonDisabled,
+          pressed && { opacity: 0.88 },
+        ]}
         onPress={handleSimulate}
         disabled={isSubmitting}
       >
         {isSubmitting ? (
           <ActivityIndicator color="#FFFFFF" />
         ) : (
-          <Text style={styles.primaryButtonText}>Run simulation</Text>
+          <>
+            <Calculator color="#FFFFFF" size={18} />
+            <Text style={styles.primaryButtonText}>Run DRIP projection</Text>
+          </>
         )}
       </Pressable>
 
       {result ? <SimulationResults result={result} /> : null}
 
       {/* Whole-portfolio projection */}
-      <View style={styles.section}>
-        <View style={styles.sectionHeader}>
-          <WalletCards color={colors.forest} size={20} />
-          <Text style={styles.sectionTitle}>Your portfolio</Text>
-        </View>
-        <Text style={styles.hint}>
-          Project every holding in your first Mavuno portfolio with the horizon
-          and assumptions above.
-        </Text>
+      <SurfaceCard>
+        <SectionHeader
+          title="Portfolio projection"
+          icon={<WalletCards color={colors.green} size={19} />}
+        />
         {portfolioError ? (
           <View style={styles.errorBox}>
             <Text style={styles.errorText} selectable>
@@ -794,9 +959,10 @@ export default function SimulateScreen() {
           </View>
         ) : null}
         <Pressable
-          style={[
+          style={({ pressed }) => [
             styles.secondaryButton,
             portfolioLoading && styles.buttonDisabled,
+            pressed && { opacity: 0.82 },
           ]}
           onPress={handleProjectPortfolio}
           disabled={portfolioLoading}
@@ -805,55 +971,121 @@ export default function SimulateScreen() {
             <ActivityIndicator color={colors.ink} />
           ) : (
             <Text style={styles.secondaryButtonText}>
-              {user ? "Project my portfolio" : "Login to project portfolio"}
+              {user ? "Project my portfolio" : "Sign in to project portfolio"}
             </Text>
           )}
         </Pressable>
         {portfolio ? <PortfolioResults projection={portfolio} /> : null}
-      </View>
-    </ScrollView>
+      </SurfaceCard>
+    </ScreenScroll>
   );
 }
 
 function SimulationResults({ result }: { result: DripSimulation }) {
   const { colors } = useBrandTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const [showAllRows, setShowAllRows] = useState(false);
   const { inputs, totals, periods } = result;
   const gainPositive = totals.reinvestment_gain >= 0;
   const multiplePayments = inputs.payments_per_year > 1;
+  const breakeven = computeBreakEvenLots(
+    inputs.price,
+    inputs.dividend_per_share_annual,
+    inputs.payments_per_year,
+    result.assumptions,
+  );
+
+  const visiblePeriods =
+    showAllRows || periods.length <= 12 ? periods : periods.slice(0, 10);
 
   return (
-    <>
-      <View style={styles.headline}>
-        <View style={styles.sectionHeader}>
-          <TrendingUp color={colors.green} size={20} />
-          <Text style={styles.headlineEyebrow}>
-            After {inputs.years} {inputs.years === 1 ? "year" : "years"}
+    <View style={{ gap: 16 }}>
+      {/* Headline Outcome Card */}
+      <SurfaceCard
+        style={{
+          borderColor: gainPositive ? colors.mintBorder : colors.gold,
+          borderWidth: 1.5,
+        }}
+      >
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+          }}
+        >
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <TrendingUp
+              color={gainPositive ? colors.green : colors.goldInk}
+              size={18}
+            />
+            <Text style={styles.headlineEyebrow}>
+              {inputs.years}-year outcome
+            </Text>
+          </View>
+          <View style={styles.sourcePill}>
+            <Text style={styles.sourcePillText}>
+              {result.source === "device" ? "On-device engine" : "Server model"}
+            </Text>
+          </View>
+        </View>
+
+        <View style={{ gap: 4 }}>
+          <Text style={styles.headlineLabel}>Ending value with DRIP</Text>
+          <Text style={styles.headlineValue} selectable>
+            {currency.format(totals.ending_value)}
+          </Text>
+          <Text style={styles.headlineCompare}>
+            vs {currency.format(totals.vs_no_reinvest_value)} keeping dividends
+            as cash
           </Text>
         </View>
-        <Text style={styles.headlineLabel}>Ending value with reinvestment</Text>
-        <Text style={styles.headlineValue} selectable>
-          {currency.format(totals.ending_value)}
-        </Text>
-        <Text style={styles.headlineCompare}>
-          vs {currency.format(totals.vs_no_reinvest_value)} without
-          reinvesting
-        </Text>
-        <Text
+
+        <View
           style={[
-            styles.headlineGain,
-            { color: gainPositive ? colors.green : colors.red },
+            styles.gainBanner,
+            {
+              backgroundColor: gainPositive
+                ? colors.positiveBg
+                : colors.goldSoft,
+            },
           ]}
         >
-          {signedMoney(totals.reinvestment_gain)} (
-          {signedPct(totals.reinvestment_gain_pct)})
-        </Text>
+          {!gainPositive ? (
+            <AlertTriangle color={colors.goldInk} size={18} />
+          ) : null}
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text
+              style={[
+                styles.headlineGain,
+                { color: gainPositive ? colors.green : colors.goldInk },
+              ]}
+              selectable
+            >
+              {signedMoney(totals.reinvestment_gain)} (
+              {signedPct(totals.reinvestment_gain_pct)}) from reinvesting
+            </Text>
+            {!gainPositive ? (
+              <Text style={{ color: colors.goldInk, fontSize: 12, fontWeight: "600" }}>
+                Brokerage minimum fees outweighed compounding on this lot size.
+              </Text>
+            ) : null}
+          </View>
+        </View>
 
+        {/* Interactive SVG Chart */}
+        <DripGrowthChart
+          inputs={inputs}
+          periods={periods}
+          totals={totals}
+        />
+
+        {/* 2x2 Summary Metrics */}
         <View style={styles.statGrid}>
           <StatTile
-            label="Shares"
+            label="Share count"
             value={`${shares.format(totals.initial_shares)} → ${shares.format(totals.shares_end)}`}
-            detail={`+${shares.format(totals.shares_bought)} bought`}
+            detail={`+${shares.format(totals.shares_bought)} accumulated`}
           />
           <StatTile
             label="Net dividends"
@@ -861,78 +1093,80 @@ function SimulationResults({ result }: { result: DripSimulation }) {
             detail={`${currency.format(totals.total_gross_dividends)} gross`}
           />
           <StatTile
-            label="Tax paid"
+            label="Withholding tax"
             value={currency.format(totals.total_tax_paid)}
-            detail={`${percent.format(result.assumptions.withholding_tax_rate * 100)}% withholding`}
+            detail={`${percent.format(result.assumptions.withholding_tax_rate * 100)}% KRA WHT`}
           />
           <StatTile
-            label="Fees paid"
+            label="Brokerage paid"
             value={currency.format(totals.total_fees_paid)}
-            detail={`${percent.format(result.assumptions.brokerage_rate * 100)}% brokerage`}
+            detail={`${percent.format(result.assumptions.brokerage_rate * 100)}% · min KES ${wholeKes.format(result.assumptions.min_brokerage_kes)}`}
           />
+          {breakeven ? (
+            <>
+              <StatTile
+                label="Min lot to compound"
+                value={`${wholeKes.format(breakeven.min_shares_to_reinvest)} shares`}
+                detail={currency.format(breakeven.min_position_kes)}
+              />
+              <StatTile
+                label="2.12% efficient lot"
+                value={`${wholeKes.format(breakeven.efficient_shares_threshold)} shares`}
+                detail={currency.format(breakeven.efficient_position_kes)}
+              />
+            </>
+          ) : null}
         </View>
 
         <Text style={styles.hint}>
           {totals.cash_paid_out > 0
             ? `${currency.format(totals.cash_paid_out)} paid out as cash. `
             : ""}
-          {currency.format(totals.cash_carried_end)} uninvested at the end.
-          Ending price {currency.format(totals.ending_price)}.
+          {currency.format(totals.cash_carried_end)} leftover cash at end ·
+          Ending share price {currency.format(totals.ending_price)}.
         </Text>
+      </SurfaceCard>
 
-        <Text style={styles.sourceNote}>
-          {result.source === "device"
-            ? "Computed on this device. The backend's /drip routes are not deployed yet, so the app runs the same model locally."
-            : "Computed by the Mavuno backend."}
-        </Text>
-      </View>
-
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Inputs used</Text>
+      {/* Inputs Used */}
+      <SurfaceCard>
+        <SectionHeader title="Model parameters" />
         <Text style={styles.inputsLine}>
           {inputs.ticker
             ? `${inputs.ticker}${inputs.name ? ` · ${inputs.name}` : ""}`
-            : "Explicit values"}
+            : "Custom shilling position"}
         </Text>
         <Text style={styles.hint}>
-          Price {currency.format(inputs.price)} ({inputs.price_source}) ·
-          Dividend {currency.format(inputs.dividend_per_share_annual)} per share
-          per year ({inputs.dividend_source}) · Yield{" "}
-          {percent.format(inputs.annual_dividend_yield_pct)}% gross,{" "}
+          Start price {currency.format(inputs.price)} ({inputs.price_source}) ·
+          Annual DPS {currency.format(inputs.dividend_per_share_annual)} (
+          {inputs.dividend_source}) · Yield{" "}
+          {percent.format(inputs.annual_dividend_yield_pct)}% gross /{" "}
           {percent.format(inputs.net_dividend_yield_pct)}% net
-          {inputs.quote_scraped_at
-            ? ` · Quote ${new Date(inputs.quote_scraped_at).toLocaleDateString()}`
-            : ""}
         </Text>
-        {inputs.dividend_events_used.length > 0 ? (
-          <View style={styles.announcementBox}>
-            <Text style={styles.hintStrong}>Dividend events used</Text>
-            {inputs.dividend_events_used.map((event) => (
-              <Text
-                key={`${event.date}-${event.dividend_type}-${event.amount}`}
-                style={styles.hint}
-              >
-                {currency.format(event.amount)} · {event.dividend_type} ·{" "}
-                {event.date}
-              </Text>
-            ))}
-          </View>
-        ) : null}
-      </View>
+      </SurfaceCard>
 
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Period by period</Text>
+      {/* Period-by-Period Ledger */}
+      <SurfaceCard>
+        <SectionHeader
+          title="Period-by-period ledger"
+          subtitle={`${periods.length} dividend ${periods.length === 1 ? "event" : "events"} modeled`}
+        />
         <View style={[styles.tableRow, styles.tableHeader]}>
           <Text style={[styles.tableHead, styles.colYear]}>
-            {multiplePayments ? "Yr.pay" : "Year"}
+            {multiplePayments ? "Yr.P" : "Year"}
           </Text>
           <Text style={[styles.tableHead, styles.colNum]}>Shares</Text>
           <Text style={[styles.tableHead, styles.colNum]}>Net div</Text>
           <Text style={[styles.tableHead, styles.colFees]}>Fees</Text>
           <Text style={[styles.tableHead, styles.colValue]}>Value</Text>
         </View>
-        {periods.map((period) => (
-          <View key={period.period} style={styles.tableRow}>
+        {visiblePeriods.map((period, idx) => (
+          <View
+            key={period.period}
+            style={[
+              styles.tableRow,
+              idx % 2 === 1 && { backgroundColor: colors.field },
+            ]}
+          >
             <Text style={[styles.tableCell, styles.colYear]}>
               {multiplePayments
                 ? `${period.year}.${period.payment_in_year}`
@@ -947,17 +1181,37 @@ function SimulationResults({ result }: { result: DripSimulation }) {
             <Text style={[styles.tableCell, styles.colFees]}>
               {wholeKes.format(period.fees)}
             </Text>
-            <Text style={[styles.tableCell, styles.tableCellStrong, styles.colValue]}>
+            <Text
+              style={[
+                styles.tableCell,
+                styles.tableCellStrong,
+                styles.colValue,
+              ]}
+            >
               {wholeKes.format(period.portfolio_value)}
             </Text>
           </View>
         ))}
+
+        {periods.length > 12 ? (
+          <Pressable
+            onPress={() => setShowAllRows((prev) => !prev)}
+            style={styles.expandRowsBtn}
+          >
+            <Text style={styles.expandRowsText}>
+              {showAllRows
+                ? "Collapse to first 10 periods"
+                : `Show all ${periods.length} periods`}
+            </Text>
+          </Pressable>
+        ) : null}
+
         <Text style={styles.hint}>
-          Amounts in KES. Shares end is the holding after that payment is
-          reinvested; value is shares × price plus carried cash.
+          All figures in KES. Value equals ending shares × share price plus
+          carried cash balance.
         </Text>
-      </View>
-    </>
+      </SurfaceCard>
+    </View>
   );
 }
 
@@ -1041,18 +1295,6 @@ function PortfolioResults({
           </View>
         );
       })}
-
-      {projection.skipped.length > 0 ? (
-        <View style={styles.announcementBox}>
-          <Text style={styles.hintStrong}>Skipped</Text>
-          {projection.skipped.map((item) => (
-            <Text key={item.ticker} style={styles.hint}>
-              {item.ticker} ({shares.format(item.shares_held)} shares):{" "}
-              {item.reason}
-            </Text>
-          ))}
-        </View>
-      ) : null}
     </View>
   );
 }
@@ -1082,84 +1324,76 @@ function StatTile({
 
 function createStyles(colors: BrandTheme) {
   return StyleSheet.create({
-    screen: {
-      flex: 1,
-      backgroundColor: colors.cloud,
-    },
-    content: {
-      padding: 18,
-      gap: 14,
-      paddingBottom: 40,
-    },
-    hero: {
-      padding: 22,
-      gap: 9,
-      borderRadius: 26,
-      backgroundColor: colors.forest,
-    },
-    heroIcon: {
-      width: 54,
-      height: 54,
-      alignItems: "center",
-      justifyContent: "center",
-      borderRadius: 18,
-      backgroundColor: colors.heroIcon,
-    },
-    eyebrow: {
-      color: colors.heroSubtle,
-      fontSize: 12,
-      fontWeight: "900",
-      textTransform: "uppercase",
-    },
-    title: {
-      color: colors.cream,
-      fontSize: 34,
-      lineHeight: 38,
-      fontWeight: "900",
-    },
-    heroCopy: {
-      color: colors.heroMuted,
-      lineHeight: 21,
-      fontWeight: "600",
-    },
-    notice: {
+    engineBadge: {
       flexDirection: "row",
       alignItems: "center",
-      gap: 12,
-      padding: 14,
-      borderRadius: 18,
-      backgroundColor: colors.guestBg,
+      gap: 5,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: 999,
+      backgroundColor: colors.heroIcon,
+      borderWidth: 1,
+      borderColor: colors.heroBorder,
     },
-    noticeText: {
-      flex: 1,
-      color: colors.heroMuted,
-      fontWeight: "600",
-      lineHeight: 19,
+    engineBadgeText: {
+      color: colors.cream,
+      fontSize: 11,
+      fontWeight: "800",
     },
-    noticeButton: {
-      minHeight: 40,
-      paddingHorizontal: 16,
-      alignItems: "center",
-      justifyContent: "center",
-      borderRadius: 12,
-      backgroundColor: colors.gold,
+    heroSummaryRow: {
+      flexDirection: "row",
+      gap: 10,
+      marginTop: 4,
+      padding: 12,
+      borderRadius: 16,
+      borderCurve: "continuous",
+      backgroundColor: "rgba(0, 0, 0, 0.20)",
+      borderWidth: 1,
+      borderColor: colors.heroBorder,
     },
-    noticeButtonText: {
-      color: "#082B24",
+    heroDivider: {
+      width: 1,
+      backgroundColor: colors.heroBorder,
+    },
+    heroMetricLabel: {
+      color: colors.heroSubtle,
+      fontSize: 11,
+      fontWeight: "700",
+    },
+    heroMetricValue: {
+      color: colors.cream,
+      fontSize: 15,
       fontWeight: "900",
+      fontVariant: ["tabular-nums"],
     },
-    section: {
-      padding: 18,
-      gap: 12,
-      borderRadius: 20,
+    stripTitle: {
+      color: colors.slate,
+      fontSize: 12,
+      fontWeight: "800",
+      textTransform: "uppercase",
+      letterSpacing: 0.6,
+    },
+    scenarioCard: {
+      paddingHorizontal: 14,
+      paddingVertical: 11,
+      borderRadius: 16,
+      borderCurve: "continuous",
       backgroundColor: colors.card,
       borderWidth: 1,
       borderColor: colors.line,
+      gap: 2,
+      boxShadow: colors.shadow,
     },
-    sectionHeader: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 8,
+    scenarioTitle: {
+      color: colors.ink,
+      fontSize: 14,
+      fontWeight: "900",
+    },
+    scenarioSub: {
+      color: colors.slate,
+      fontSize: 11,
+      fontWeight: "600",
+      fontVariant: ["tabular-nums"],
     },
     sectionToggle: {
       flexDirection: "row",
@@ -1169,10 +1403,27 @@ function createStyles(colors: BrandTheme) {
     sectionTitle: {
       color: colors.ink,
       fontSize: 18,
-      fontWeight: "900",
+      fontWeight: "800",
+    },
+    assumptionPills: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      gap: 6,
+    },
+    assumptionBadge: {
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: 8,
+      backgroundColor: colors.field,
+    },
+    assumptionBadgeText: {
+      color: colors.slate,
+      fontSize: 12,
+      fontWeight: "700",
+      fontVariant: ["tabular-nums"],
     },
     field: {
-      gap: 8,
+      gap: 7,
     },
     fieldRow: {
       flexDirection: "row",
@@ -1184,17 +1435,19 @@ function createStyles(colors: BrandTheme) {
     label: {
       color: colors.slate,
       fontSize: 12,
-      fontWeight: "900",
+      fontWeight: "800",
     },
     input: {
       minHeight: 48,
       borderWidth: 1,
       borderColor: colors.line,
       borderRadius: 14,
+      borderCurve: "continuous",
       paddingHorizontal: 14,
-      paddingVertical: 12,
+      paddingVertical: 11,
       fontSize: 16,
       fontWeight: "800",
+      fontVariant: ["tabular-nums"],
       color: colors.ink,
       backgroundColor: colors.field,
     },
@@ -1208,20 +1461,12 @@ function createStyles(colors: BrandTheme) {
     },
     hint: {
       color: colors.slate,
-      fontSize: 13,
-      lineHeight: 18,
-      fontWeight: "600",
-    },
-    sourceNote: {
-      color: colors.slate,
       fontSize: 12,
-      lineHeight: 17,
-      fontWeight: "600",
-      fontStyle: "italic",
-      marginTop: 8,
+      lineHeight: 18,
+      fontWeight: "500",
     },
     hintStrong: {
-      color: colors.ink,
+      color: colors.green,
       fontSize: 13,
       lineHeight: 18,
       fontWeight: "800",
@@ -1249,6 +1494,7 @@ function createStyles(colors: BrandTheme) {
       alignItems: "center",
       justifyContent: "center",
       borderRadius: 14,
+      borderCurve: "continuous",
       backgroundColor: colors.mint,
     },
     stepperButtonText: {
@@ -1259,6 +1505,7 @@ function createStyles(colors: BrandTheme) {
     stepperInput: {
       flex: 1,
       textAlign: "center",
+      fontSize: 18,
     },
     chipRow: {
       flexDirection: "row",
@@ -1266,22 +1513,26 @@ function createStyles(colors: BrandTheme) {
       gap: 8,
     },
     chip: {
+      flex: 1,
+      minWidth: 54,
       minHeight: 34,
-      paddingHorizontal: 14,
+      paddingHorizontal: 10,
       alignItems: "center",
       justifyContent: "center",
       borderRadius: 999,
       borderWidth: 1,
       borderColor: colors.line,
-      backgroundColor: colors.card,
+      backgroundColor: colors.field,
     },
     chipActive: {
-      backgroundColor: colors.ink,
-      borderColor: colors.ink,
+      backgroundColor: colors.forest,
+      borderColor: colors.forest,
     },
     chipText: {
       color: colors.slate,
+      fontSize: 12,
       fontWeight: "800",
+      fontVariant: ["tabular-nums"],
     },
     chipTextActive: {
       color: colors.cream,
@@ -1291,6 +1542,7 @@ function createStyles(colors: BrandTheme) {
       gap: 6,
       padding: 4,
       borderRadius: 14,
+      borderCurve: "continuous",
       backgroundColor: colors.field,
     },
     segmentItem: {
@@ -1299,6 +1551,7 @@ function createStyles(colors: BrandTheme) {
       alignItems: "center",
       justifyContent: "center",
       borderRadius: 11,
+      borderCurve: "continuous",
       paddingHorizontal: 6,
     },
     segmentActive: {
@@ -1327,7 +1580,7 @@ function createStyles(colors: BrandTheme) {
       fontWeight: "800",
     },
     errorBox: {
-      padding: 12,
+      padding: 13,
       borderRadius: 14,
       backgroundColor: colors.negativeBg,
     },
@@ -1337,10 +1590,14 @@ function createStyles(colors: BrandTheme) {
     },
     primaryButton: {
       minHeight: 54,
+      flexDirection: "row",
+      gap: 9,
       alignItems: "center",
       justifyContent: "center",
-      borderRadius: 16,
+      borderRadius: 18,
+      borderCurve: "continuous",
       backgroundColor: colors.green,
+      boxShadow: colors.shadow,
     },
     primaryButtonText: {
       color: "#FFFFFF",
@@ -1352,20 +1609,17 @@ function createStyles(colors: BrandTheme) {
       alignItems: "center",
       justifyContent: "center",
       borderRadius: 14,
+      borderCurve: "continuous",
       backgroundColor: colors.mint,
+      borderWidth: 1,
+      borderColor: colors.mintBorder,
     },
     secondaryButtonText: {
-      color: colors.ink,
+      color: colors.green,
       fontWeight: "900",
     },
     buttonDisabled: {
       opacity: 0.65,
-    },
-    headline: {
-      padding: 18,
-      gap: 6,
-      borderRadius: 20,
-      backgroundColor: colors.mint,
     },
     headlineCompact: {
       gap: 6,
@@ -1378,52 +1632,80 @@ function createStyles(colors: BrandTheme) {
       fontSize: 12,
       fontWeight: "900",
       textTransform: "uppercase",
+      letterSpacing: 0.6,
+    },
+    sourcePill: {
+      paddingHorizontal: 9,
+      paddingVertical: 4,
+      borderRadius: 999,
+      backgroundColor: colors.field,
+    },
+    sourcePillText: {
+      color: colors.slate,
+      fontSize: 11,
+      fontWeight: "700",
     },
     headlineLabel: {
       color: colors.slate,
-      fontWeight: "800",
+      fontSize: 13,
+      fontWeight: "700",
     },
     headlineValue: {
       color: colors.ink,
-      fontSize: 30,
-      lineHeight: 36,
+      fontSize: 32,
+      lineHeight: 38,
       fontWeight: "900",
+      fontVariant: ["tabular-nums"],
     },
     headlineCompare: {
-      color: colors.ink,
-      fontWeight: "700",
+      color: colors.slate,
+      fontSize: 13,
+      fontWeight: "600",
+      fontVariant: ["tabular-nums"],
+    },
+    gainBanner: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+      padding: 12,
+      borderRadius: 14,
+      borderCurve: "continuous",
     },
     headlineGain: {
-      fontSize: 16,
+      fontSize: 15,
       fontWeight: "900",
+      fontVariant: ["tabular-nums"],
     },
     statGrid: {
       flexDirection: "row",
       flexWrap: "wrap",
       gap: 8,
-      marginTop: 8,
     },
     statTile: {
       flexGrow: 1,
-      flexBasis: "45%",
+      flexBasis: "46%",
       padding: 12,
-      gap: 2,
+      gap: 3,
       borderRadius: 14,
-      backgroundColor: colors.card,
+      borderCurve: "continuous",
+      backgroundColor: colors.field,
     },
     statLabel: {
       color: colors.slate,
-      fontSize: 12,
+      fontSize: 11,
       fontWeight: "800",
+      textTransform: "uppercase",
+      letterSpacing: 0.3,
     },
     statValue: {
       color: colors.ink,
       fontSize: 15,
       fontWeight: "900",
+      fontVariant: ["tabular-nums"],
     },
     statDetail: {
       color: colors.slate,
-      fontSize: 12,
+      fontSize: 11,
       fontWeight: "600",
     },
     inputsLine: {
@@ -1434,13 +1716,15 @@ function createStyles(colors: BrandTheme) {
     tableRow: {
       flexDirection: "row",
       alignItems: "center",
-      minHeight: 34,
-      paddingVertical: 6,
-      borderBottomWidth: 1,
-      borderBottomColor: colors.line,
+      minHeight: 36,
+      paddingVertical: 7,
+      paddingHorizontal: 6,
+      borderRadius: 8,
     },
     tableHeader: {
-      borderBottomWidth: 2,
+      borderBottomWidth: 1.5,
+      borderBottomColor: colors.line,
+      borderRadius: 0,
     },
     tableHead: {
       color: colors.slate,
@@ -1472,6 +1756,18 @@ function createStyles(colors: BrandTheme) {
       flex: 1.4,
       textAlign: "right",
     },
+    expandRowsBtn: {
+      alignSelf: "center",
+      paddingHorizontal: 14,
+      paddingVertical: 8,
+      borderRadius: 999,
+      backgroundColor: colors.mint,
+    },
+    expandRowsText: {
+      color: colors.green,
+      fontSize: 13,
+      fontWeight: "800",
+    },
     portfolioResults: {
       gap: 10,
     },
@@ -1499,10 +1795,12 @@ function createStyles(colors: BrandTheme) {
     positionValue: {
       color: colors.ink,
       fontWeight: "900",
+      fontVariant: ["tabular-nums"],
     },
     positionGain: {
       fontSize: 12,
       fontWeight: "900",
+      fontVariant: ["tabular-nums"],
     },
   });
 }

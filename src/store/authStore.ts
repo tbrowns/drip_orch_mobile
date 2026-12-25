@@ -1,6 +1,6 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import { create } from "zustand";
 import { authService } from "../services/auth";
+import { tokenStorage } from "../services/token-storage";
 
 export type UserKYC = {
   id: number;
@@ -76,6 +76,7 @@ type AuthStore = {
   error: string | null;
 
   hydrate: () => Promise<void>;
+  refreshUser: () => Promise<void>;
   signup: (
     fullName: string,
     username: string,
@@ -96,22 +97,30 @@ export const useAuthStore = create<AuthStore>((set) => ({
 
   hydrate: async () => {
     try {
-      const token = await AsyncStorage.getItem("authToken");
+      const token = await tokenStorage.getToken();
       if (token) {
         set({ token });
         try {
           const user = await authService.getCurrentUser();
           set({ user, isHydrated: true });
         } catch {
-          // Token might be expired
-          await AsyncStorage.removeItem("authToken");
-          set({ isHydrated: true });
+          await tokenStorage.removeToken();
+          set({ token: null, isHydrated: true });
         }
       } else {
         set({ isHydrated: true });
       }
     } catch {
       set({ isHydrated: true });
+    }
+  },
+
+  refreshUser: async () => {
+    try {
+      const user = await authService.getCurrentUser();
+      set({ user });
+    } catch {
+      // Keep current cached user snapshot on transient failures.
     }
   },
 
@@ -124,7 +133,7 @@ export const useAuthStore = create<AuthStore>((set) => ({
         email,
         password,
       );
-      await AsyncStorage.setItem("authToken", response.access_token);
+      await tokenStorage.setToken(response.access_token);
       const user = await authService.getCurrentUser();
       set({
         token: response.access_token,
@@ -144,7 +153,7 @@ export const useAuthStore = create<AuthStore>((set) => ({
     set({ isLoading: true, error: null });
     try {
       const response = await authService.login(email, password);
-      await AsyncStorage.setItem("authToken", response.access_token);
+      await tokenStorage.setToken(response.access_token);
       const user = await authService.getCurrentUser();
       set({
         token: response.access_token,
